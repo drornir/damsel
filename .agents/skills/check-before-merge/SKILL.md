@@ -13,12 +13,10 @@ Go through every check. Fix what fails, then check again.
 ## Linear ticket
 
 The PR description links its ticket with a
-[magic word](https://linear.app/docs/github) in the present tense, whichever
-describes the change best, as in `completes LIN-123`:
+[magic word](https://linear.app/docs/github), as in `completes LIN-123`:
 
-- Closes the ticket: `completes` by default, such as when it finishes a feature;
-  `fixes`, `closes` and the like where they say it better.
-- Doesn't: `part of` by default; `refs` and the like where they say it better.
+- Closes the ticket: `completes` or `fixes`.
+- Doesn't close: `part of`.
 - Only related: `relates to`.
 - Keep it from linking: `ignore` or `skip`.
 
