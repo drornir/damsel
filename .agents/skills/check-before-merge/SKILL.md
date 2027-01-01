@@ -18,7 +18,7 @@ describes the change best, as in `completes LIN-123`:
 
 - Closes the ticket: `completes` by default, such as when it finishes a feature;
   `fixes`, `closes` and the like where they say it better.
-- Doesn't: `refs`, `part of` and the like.
+- Doesn't: `part of` by default; `refs` and the like where they say it better.
 - Only related: `relates to`.
 - Keep it from linking: `ignore` or `skip`.
 
