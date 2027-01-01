@@ -8,8 +8,9 @@ Agent skills teach coding agents how to do a job in this repo. Each one is a
 folder in `.agents/skills/` with a `SKILL.md`. The agent always sees each skill's
 short `description`. It reads the rest only when a task matches.
 
-This page is for people who write, review or prune skills. The rules agents follow
-are in the [`skill-gardener` skill](../.agents/skills/skill-gardener/SKILL.md).
+This page is for anyone, person or agent, who writes, reviews or prunes skills.
+How agents tend skills while they work is in the
+[`skill-gardener` skill](../.agents/skills/skill-gardener/SKILL.md).
 
 ## Two kinds of skills
 
@@ -72,6 +73,9 @@ skill for work that:
 
 If none of these fit, a page in `docs/`, or nothing, is better.
 
+The same cost applies to splitting a skill: split only when a topic needs its own
+trigger, or when later steps tempt the agent to rush the current one.
+
 ## The description is the trigger
 
 The agent sees only the `description` of every skill, all the time, and opens a
@@ -87,11 +91,73 @@ at all.
 - Say what the skill is not for when a neighbour skill could be confused with it.
 - Keep it under the spec's 1024 characters; shorter is better.
 
-The agent-side rules, with links to the upstream guidance, are in the
-[`skill-gardener` skill](../.agents/skills/skill-gardener/SKILL.md).
+Before writing or changing a `description`, fetch
+[Optimizing skill descriptions](https://agentskills.io/skill-creation/optimizing-descriptions.md)
+and read its first two sections, "How skill triggering works" and "Writing
+effective descriptions". Skip the eval sections after them.
+
+## What makes a skill good
+
+Before writing or reshaping a skill, fetch and read the latest
+[Agent Skills best practices](https://agentskills.io/skill-creation/best-practices.md).
+It changes over time, so read it live rather than relying on memory. The points
+below add to it.
+
+- **Point to docs first.** Coding standards and other shared knowledge live in
+  `docs/` and `AGENTS.md`. A skill links to the right page instead of carrying its
+  own copy.
+- **Keep the top light.** `SKILL.md` holds what every use needs. Material only
+  some uses need goes in `references/` in the skill folder, with a one-line
+  pointer that says when to read it. The pointer's wording decides whether the
+  agent actually goes there. Keep `references/` for things only this skill needs,
+  usually the low-level details agents trip on. Anything a human or another skill
+  would also want belongs in `docs/`.
+- **Firm on the goal, loose on the steps.** Say what "done" looks like and how to
+  check it. Be exact about limits and about context the agent can't find. Leave
+  the steps, the error handling and runtime details (line numbers, file lists,
+  versions) to the agent.
+- **Keep related things together.** A concept's rule, reason and caveats under
+  one heading, not scattered.
+- **One meaning, one place.** If two skills say the same thing, one of them should
+  point to the other.
+- **Say what to do.** Describe the target behaviour. A "don't" names the thing you
+  want avoided; keep it only for hard guardrails, paired with what to do instead.
+- **Cut what changes nothing.** If the agent would do it anyway, the line is
+  noise. Same for what `ls`, `--help` or a quick file read already answers.
+- **Prune old layers.** Adding feels safe and removing feels risky, so skills silt
+  up. Remove what is stale.
+
+## House rules
+
+- Skills live in `.agents/skills/<name>/SKILL.md`. `.claude/skills` is a symlink
+  to it.
+- Format follows the open [Agent Skills spec](https://agentskills.io/specification):
+  `name` matches the folder, `description` says what and when. All triggers go in
+  `description`; we don't use Claude Code's separate `when_to_use` field.
+- Our skills set `author: damsel` and `kind: capability` or `kind: preference`
+  under `metadata` in the frontmatter.
+- Description length: the spec's limit (1024 characters) is the one to respect.
+- Scripts live in the repo, not inside the skill folder. This is unlike the
+  [spec's scripts advice](https://agentskills.io/skill-creation/using-scripts):
+  our skills only run inside this repo, and scripts should be easy to find, review
+  and run without an agent. Put a script with the code it serves, or in
+  `scripts/`. The skill says when and how to run it.
+- Optional `paths:` globs auto-load a skill on matching files. Not in the open
+  spec, but [Claude Code](https://code.claude.com/docs/en/skills#frontmatter-reference)
+  supports it.
+- The [GPL rules](../AGENTS.md#gpl-rules) apply to skills and their
+  references too: no code copied or translated from GPL sources.
+
+## Vendored skills
+
+Vendored skills come from outside Damsel. Leave them as they are; to change one,
+update it from its source. Skip them in bulk edits and link fixes.
+
+A skill is vendored if its `metadata.author` is anyone but `damsel`. Check before
+editing a skill you didn't write. When you copy in a skill, make sure its license
+lets us redistribute it and its `metadata.author` names the source.
 
 ## Sources
 
-- [`.agents/skills/skill-gardener/SKILL.md`](../.agents/skills/skill-gardener/SKILL.md)
 - <https://next.redhat.com/2026/07/28/building-skills-for-ai-agents-pitfalls-and-best-practices/>
 - <https://posthog.com/newsletter/writing-agent-skills>
