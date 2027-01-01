@@ -1,0 +1,7 @@
+[package]
+name = "damsel-e2e"
+description = "Test harness that checks a running PACS from the outside"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true

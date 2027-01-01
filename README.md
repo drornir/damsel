@@ -1,0 +1,36 @@
+# Damsel
+
+An open source PACS (picture archiving and communication system) in Rust, meant
+to run on Kubernetes.
+
+Damsel is at the very beginning: there are no DICOM features yet.
+
+## Layout
+
+| Path               | Contents                                                              |
+| ------------------ | --------------------------------------------------------------------- |
+| `crates/dimse`     | The DIMSE network protocol                                            |
+| `crates/codec`     | Image compression formats                                             |
+| `crates/storage`   | Library for storing and reading images                                |
+| `crates/directory` | Who may connect, by AE title, and the C-MOVE address book             |
+| `apps/gateway`     | Holds the connections from scanners and other DICOM systems           |
+| `apps/store`       | The storage server, a wrapper around `crates/storage`                 |
+| `apps/converter`   | Converts images between formats                                       |
+| `apps/proxy`       | Optional: adds what scanners and workstations lack, such as TLS, auth |
+| `e2e`              | Test harness that checks a running PACS from the outside              |
+| `kubernetes`       | Kubernetes files (empty for now)                                      |
+
+## License
+
+Licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+- MIT license ([LICENSE-MIT](LICENSE-MIT))
+
+at your option.
+
+### Contribution
+
+Unless you explicitly state otherwise, any contribution intentionally submitted
+for inclusion in the work by you, as defined in the Apache-2.0 license, shall be
+dual licensed as above, without any additional terms or conditions.

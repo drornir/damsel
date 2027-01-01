@@ -1,0 +1,10 @@
+[package]
+name = "damsel-store"
+description = "The storage server, a wrapper around damsel-storage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+damsel-storage.workspace = true

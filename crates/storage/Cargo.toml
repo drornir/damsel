@@ -1,0 +1,7 @@
+[package]
+name = "damsel-storage"
+description = "Library for storing and reading images"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true

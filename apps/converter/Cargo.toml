@@ -1,0 +1,7 @@
+[package]
+name = "damsel-converter"
+description = "Converts images between formats"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
