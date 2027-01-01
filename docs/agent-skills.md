@@ -134,7 +134,7 @@ below add to it.
 - Format follows the open [Agent Skills spec](https://agentskills.io/specification):
   `name` matches the folder, `description` says what and when. All triggers go in
   `description`; we don't use Claude Code's separate `when_to_use` field.
-- Our skills set `author: damsel` and `kind: capability` or `kind: preference`
+- Our skills set `author: Dror Nir` and `kind: capability` or `kind: preference`
   under `metadata` in the frontmatter.
 - Description length: the spec's limit (1024 characters) is the one to respect.
 - Scripts live in the repo, not inside the skill folder. This is unlike the
@@ -153,7 +153,7 @@ below add to it.
 Vendored skills come from outside Damsel. Leave them as they are; to change one,
 update it from its source. Skip them in bulk edits and link fixes.
 
-A skill is vendored if its `metadata.author` is anyone but `damsel`. Check before
+A skill is vendored if its `metadata.author` is anyone but `Dror Nir`. Check before
 editing a skill you didn't write. When you copy in a skill, make sure its license
 lets us redistribute it and its `metadata.author` names the source.
 
