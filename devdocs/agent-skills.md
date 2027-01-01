@@ -145,7 +145,7 @@ below add to it.
 - Optional `paths:` globs auto-load a skill on matching files. Not in the open
   spec, but [Claude Code](https://code.claude.com/docs/en/skills#frontmatter-reference)
   supports it.
-- The [GPL rules](gpl.md) apply to skills and their
+- The [GPL rules](license.md#gpl) apply to skills and their
   references too: no code copied or translated from GPL sources.
 
 ## Other agent files
