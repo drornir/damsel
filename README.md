@@ -20,6 +20,7 @@ Damsel is at the very beginning: there are no DICOM features yet.
 | `e2e`              | Test harness that checks a running PACS from the outside              |
 | `kubernetes`       | Kubernetes files (empty for now)                                      |
 | `docs`             | Documentation                                                         |
+| `scripts`          | Scripts for working on the repo                                       |
 
 ## License
 
