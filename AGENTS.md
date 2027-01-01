@@ -29,10 +29,15 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo deny check
 ```
 
+## Docs
+
+`developer-docs/` is for what we write for ourselves. `docs/` is reserved for
+user-facing docs, which don't exist yet.
+
 ## Agent files
 
 Instructions go in this file. Don't add a `CLAUDE.md`: Claude Code reads
 `AGENTS.md` only when there is none.
 
 Skills go in `.agents/skills`. `.claude/skills` is a symlink to it. See
-[docs/agent-skills.md](docs/agent-skills.md).
+[developer-docs/agent-skills.md](developer-docs/agent-skills.md).

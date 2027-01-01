@@ -4,7 +4,7 @@ Lessons users gave when they corrected a skill edit. Add one line per lesson:
 what to do, and why.
 
 - Keep `SKILL.md` to what an agent does while working. Reference material (kinds,
-  writing advice, house rules) goes in `docs/`, so skills don't fill up with it.
+  writing advice, house rules) goes in `developer-docs/`, so skills don't fill up with it.
 - Our skills have `author: me@drornir.dev`, not the project name.
 - While a skills PR is open, add further skill work to it rather than opening another.
 - Write skills in few words, and don't present one example as the only option.

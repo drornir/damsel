@@ -10,7 +10,7 @@ metadata:
 
 Skills are living docs. Every agent tends them as it works, not only when asked.
 
-Everything here and in [docs/agent-skills.md](../../../docs/agent-skills.md) is a
+Everything here and in [developer-docs/agent-skills.md](../../../developer-docs/agent-skills.md) is a
 default, not a law. Suggest the default when it fits, then go with the user's
 call.
 
@@ -20,7 +20,7 @@ call.
   change: when the task already has an open PR, add it there as a commit, not as a
   separate skill PR.
 - You had to dig for something a future agent will need again? That is a lesson.
-  Add it to the skill that owns the topic, or to `docs/` if people need it too.
+  Add it to the skill that owns the topic, or to `developer-docs/` if people need it too.
 - After using a skill, ask yourself: based on this run, how could it be better?
 - **A small fix is a wrong detail**: a tip, link, command or trick that is false.
   Fix it now. Don't wait for a rewrite that may never happen.
@@ -41,6 +41,6 @@ call.
 
 ## Creating or reshaping a skill
 
-Read [docs/agent-skills.md](../../../docs/agent-skills.md) first. It covers
+Read [developer-docs/agent-skills.md](../../../developer-docs/agent-skills.md) first. It covers
 whether a skill is worth having, its kind, how to write it, the house rules and
 vendored skills (which you leave as they are).

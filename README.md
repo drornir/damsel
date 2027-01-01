@@ -19,7 +19,7 @@ Damsel is at the very beginning: there are no DICOM features yet.
 | `apps/proxy`       | Optional: adds what scanners and workstations lack, such as TLS, auth |
 | `e2e`              | Test harness that checks a running PACS from the outside              |
 | `kubernetes`       | Kubernetes files (empty for now)                                      |
-| `docs`             | Documentation                                                         |
+| `developer-docs`   | How we build Damsel, for the people and agents working on it          |
 | `scripts`          | Scripts for working on the repo                                       |
 
 ## License
