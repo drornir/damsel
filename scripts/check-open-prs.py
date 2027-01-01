@@ -47,10 +47,7 @@ def main():
 
     try:
         listing = subprocess.run(
-            [
-                "gh", "api", "repos/{owner}/{repo}/pulls?per_page=30",
-                "--jq", '.[] | "#\\(.number) \\(.title) (branch \\(.head.ref))"',
-            ],
+            ["gh", "pr", "list"],
             cwd=event.get("cwd"),
             capture_output=True,
             text=True,
