@@ -4,5 +4,5 @@ Lessons users gave when they corrected a page. Add one line per lesson: what to 
 and why.
 
 - Use few words.
-- Details that a skill or `AGENTS.md` carries, like how we use Linear or the GPL
-  rules, belong in a page here. Skills and `AGENTS.md` stay small.
+- Details like how we use Linear or the GPL rules belong in a page here, so skills
+  stay small.

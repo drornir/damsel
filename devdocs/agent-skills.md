@@ -150,8 +150,7 @@ below add to it.
 
 ## Other agent files
 
-- `AGENTS.md` stays nearly empty. What agents need goes in `devdocs/` or a skill.
-- No `CLAUDE.md`: Claude Code reads `AGENTS.md` only without one.
+- No `AGENTS.md` or `CLAUDE.md`. What agents need goes in `devdocs/` or a skill.
 - Hook scripts go in `.agents/hooks`.
 
 ## Vendored skills
