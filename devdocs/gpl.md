@@ -1,9 +1,5 @@
 ---
-name: gpl-rules
-description: Damsel stays free of GPL and AGPL code, which must not be linked, copied, translated or even read while writing Damsel code. Use before adding a dependency, before looking at how another PACS or DICOM project does something, and when running GPL tools.
-metadata:
-  author: me@drornir.dev
-  kind: preference
+last_updated: 2027-01-02
 ---
 
 # GPL rules

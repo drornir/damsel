@@ -145,12 +145,12 @@ below add to it.
 - Optional `paths:` globs auto-load a skill on matching files. Not in the open
   spec, but [Claude Code](https://code.claude.com/docs/en/skills#frontmatter-reference)
   supports it.
-- The [GPL rules](../.agents/skills/gpl-rules/SKILL.md) apply to skills and their
+- The [GPL rules](gpl.md) apply to skills and their
   references too: no code copied or translated from GPL sources.
 
 ## Other agent files
 
-- `AGENTS.md` stays nearly empty. What agents need goes in a skill.
+- `AGENTS.md` stays nearly empty. What agents need goes in `devdocs/` or a skill.
 - No `CLAUDE.md`: Claude Code reads `AGENTS.md` only without one.
 - Hook scripts go in `.agents/hooks`.
 

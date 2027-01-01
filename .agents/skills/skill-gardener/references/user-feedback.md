@@ -8,3 +8,4 @@ what to do, and why.
 - Our skills have `author: me@drornir.dev`, not the project name.
 - While a skills PR is open, add further skill work to it rather than opening another.
 - Write skills in few words, and don't present one example as the only option.
+- Keep the number of skills low. A few rules, like the GPL ones, are a `devdocs/` page.
