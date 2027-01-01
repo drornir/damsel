@@ -1,0 +1,37 @@
+---
+last_updated: 2027-01-02
+---
+
+# Agentic devdocs
+
+`devdocs/` holds what we write for ourselves, the people and agents building
+Damsel. Agents do most of the upkeep, as part of normal work.
+
+This page is for anyone, person or agent, who writes, reviews or prunes a page. How
+agents tend pages while they work is in the
+[`devdocs-gardener` skill](../.agents/skills/devdocs-gardener/SKILL.md).
+
+## Where it belongs
+
+- **`devdocs/`**: what people and agents both need, or more than one skill needs.
+- **A skill**: steps an agent follows at a certain moment. It links to the page for
+  the details. See
+  [Agent Skills](agent-skills.md).
+- **A code comment**: what only matters to someone reading that code.
+- **`docs/`**: anything for the people who run Damsel.
+
+## What makes a page good
+
+- **One topic, one page, one place.** Link to it instead of repeating it.
+- **Say why.** The reason is what lets someone judge whether a rule still holds.
+- **Start with what the reader came for.** Background goes last, or goes away.
+- **Leave out what goes stale by itself**: file lists, versions, anything the code
+  or `--help` already answers.
+- **Mark what isn't true yet.** A plan that reads like a fact misleads.
+- **Cut as you add.** Adding feels safe and removing feels risky, so pages silt up.
+
+## House rules
+
+- Pages are flat in `devdocs/`, named after their topic.
+- Each page starts with `last_updated` in the frontmatter. Update it when you change
+  the page, or checked that it still holds.

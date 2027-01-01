@@ -11,8 +11,9 @@ metadata:
 A wrong page is worse than no page: people and agents act on it. Every agent tends
 `devdocs/` as it works, not only when asked.
 
-Everything here is a default, not a law. Suggest it when it fits, then go with the
-user's call.
+Everything here and in
+[devdocs/agentic-devdocs.md](../../../devdocs/agentic-devdocs.md) is a default, not
+a law. Suggest it when it fits, then go with the user's call.
 
 ## Tending pages while you work
 
@@ -33,21 +34,7 @@ user's call.
 - Before you change a page, read [user-feedback.md](references/user-feedback.md).
   When a user corrects a page, add the lesson there.
 
-## Where it belongs
+## Writing or reshaping a page
 
-- **`devdocs/`**: what people and agents both need, or more than one skill needs.
-- **A skill**: steps an agent follows at a certain moment. It links to the page for
-  the details. See `skill-gardener`.
-- **A code comment**: what only matters to someone reading that code.
-- **`docs/`**: anything for the people who run Damsel.
-
-## What makes a page good
-
-- **One topic, one page, one place.** Link to it instead of repeating it.
-- **Say why.** The reason is what lets someone judge whether a rule still holds.
-- **Start with what the reader came for.** Background goes last, or goes away.
-- **Leave out what goes stale by itself**: file lists, versions, anything the code
-  or `--help` already answers.
-- **Mark what isn't true yet.** A plan that reads like a fact misleads.
-- **Cut as you add.** Adding feels safe and removing feels risky, so pages silt up.
-- Update `last_updated` when you change a page, or checked that it still holds.
+Read [devdocs/agentic-devdocs.md](../../../devdocs/agentic-devdocs.md) first. It
+covers what belongs in `devdocs/`, what makes a page good, and the house rules.
