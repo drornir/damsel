@@ -12,10 +12,9 @@ Go through every check. Fix what fails, then check again.
 
 ## Linear ticket
 
-The pull request links to the Linear ticket it works on, in its description:
-`Fixes LIN-123` if merging finishes the ticket, `Part of LIN-123` if not.
+The PR description links its ticket with the
+[magic word](https://linear.app/docs/github) that best describes the change:
+`Fixes`, `Implements`, `Part of` (doesn't close the ticket) and so on, as in
+`Part of LIN-123`.
 
-Look for an existing ticket first. Damsel's work is tracked under the Linear
-initiative `Damsel`, in team `LIN`. If no ticket covers the change, create one
-there, in the project that fits, and link that. A ticket that is only nearby is
-not a match.
+Tickets are under the `Damsel` initiative, team `LIN`. Create one if none fits.

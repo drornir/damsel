@@ -7,3 +7,4 @@ what to do, and why.
   writing advice, house rules) goes in `docs/`, so skills don't fill up with it.
 - Our skills have `author: me@drornir.dev`, not the project name.
 - While a skills PR is open, add further skill work to it rather than opening another.
+- Write skills in few words, and don't present one example as the only option.
