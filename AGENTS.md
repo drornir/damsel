@@ -41,3 +41,6 @@ Instructions go in this file. Don't add a `CLAUDE.md`: Claude Code reads
 
 Skills go in `.agents/skills`. `.claude/skills` is a symlink to it. See
 [developer-docs/agent-skills.md](developer-docs/agent-skills.md).
+
+Hook scripts go in `.agents/hooks`. Claude Code runs them from
+`.claude/settings.json`.

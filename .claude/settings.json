@@ -7,7 +7,7 @@
           {
             "type": "command",
             "if": "Bash(gh *)",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/scripts/check-open-prs.py"
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.agents/hooks/check-open-prs.py"
           }
         ]
       },
@@ -16,7 +16,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/scripts/check-open-prs.py"
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.agents/hooks/check-open-prs.py"
           }
         ]
       }
