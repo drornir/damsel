@@ -12,9 +12,11 @@ Go through every check. Fix what fails, then check again.
 
 ## Linear ticket
 
-The PR description links its ticket with the
-[magic word](https://linear.app/docs/github) that best describes the change:
-`Fixes`, `Implements`, `Part of` (doesn't close the ticket) and so on, as in
-`Part of LIN-123`.
+The PR description links its ticket with a
+[magic word](https://linear.app/docs/github) in the present tense, whichever
+describes the change best, as in `implements LIN-123`:
+
+- Closes the ticket: `closes`, `fixes`, `implements` and the like.
+- Doesn't: `refs`, `part of` and the like.
 
 Tickets are under the `Damsel` initiative, team `LIN`. Create one if none fits.
