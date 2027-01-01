@@ -20,8 +20,8 @@ a law. Suggest it when it fits, then go with the user's call.
 - Your change made a page wrong, or a page misled you? Fix it in the same pull
   request.
 - **Decisions are the easiest thing to lose.** When the user picks one way over
-  another, write down what was chosen, why, and what was turned down. The code
-  only shows what won.
+  another, the page says how it is now and why. What it was before and what was
+  turned down go in the Linear ticket.
 - You had to dig, or ask the user, for something the next person will need? Add
   the answer to the page that owns the topic.
 - **A wrong detail is a small fix.** Fix it now.

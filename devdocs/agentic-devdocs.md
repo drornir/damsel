@@ -13,10 +13,13 @@ agents tend pages while they work is in the
 
 ## Where it belongs
 
+**The repo holds the present, Linear holds the past.** Everything there is to know
+about how Damsel is now is in the repo. Past decisions, what was turned down, and
+how we got here are in [Linear](linear.md).
+
 - **`devdocs/`**: what people and agents both need, or more than one skill needs.
 - **A skill**: steps an agent follows at a certain moment. It links to the page for
-  the details. See
-  [Agent Skills](agent-skills.md).
+  the details. See [Agent Skills](agent-skills.md).
 - **A code comment**: what only matters to someone reading that code.
 - **`docs/`**: anything for the people who run Damsel.
 
