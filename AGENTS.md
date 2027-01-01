@@ -34,4 +34,5 @@ cargo deny check
 Instructions go in this file. Don't add a `CLAUDE.md`: Claude Code reads
 `AGENTS.md` only when there is none.
 
-Skills go in `.agents/skills`. `.claude/skills` is a symlink to it.
+Skills go in `.agents/skills`. `.claude/skills` is a symlink to it. See
+[docs/agent-skills.md](docs/agent-skills.md).
