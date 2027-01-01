@@ -19,5 +19,6 @@ describes the change best, as in `implements LIN-123`:
 - Closes the ticket: `closes`, `fixes`, `implements` and the like.
 - Doesn't: `refs`, `part of` and the like.
 - Only related: `relates to`.
+- Keep it from linking: `ignore` or `skip`.
 
 Tickets are under the `Damsel` initiative, team `LIN`. Create one if none fits.
