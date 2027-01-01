@@ -20,7 +20,8 @@ call.
   change: when the task already has an open PR, add it there as a commit, not as a
   separate skill PR.
 - You had to dig for something a future agent will need again? That is a lesson.
-  Add it to the skill that owns the topic, or to `developer-docs/` if people need it too.
+  Add it to the skill that owns the topic, or to `developer-docs/` if
+  people need it too (`docs/` is reserved for users).
 - After using a skill, ask yourself: based on this run, how could it be better?
 - **A small fix is a wrong detail**: a tip, link, command or trick that is false.
   Fix it now. Don't wait for a rewrite that may never happen.

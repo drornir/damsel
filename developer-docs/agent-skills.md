@@ -104,7 +104,7 @@ It changes over time, so read it live rather than relying on memory. The points
 below add to it.
 
 - **Point to docs first.** Coding standards and other shared knowledge live in
-  `developer-docs/` and `AGENTS.md`. A skill links to the right page instead of carrying its
+  `developer-docs/`. A skill links to the right page instead of carrying its
   own copy.
 - **Keep the top light.** `SKILL.md` holds what every use needs. Material only
   some uses need goes in `references/` in the skill folder, with a one-line
@@ -145,8 +145,14 @@ below add to it.
 - Optional `paths:` globs auto-load a skill on matching files. Not in the open
   spec, but [Claude Code](https://code.claude.com/docs/en/skills#frontmatter-reference)
   supports it.
-- The [GPL rules](../AGENTS.md#gpl-rules) apply to skills and their
+- The [GPL rules](../.agents/skills/gpl-rules/SKILL.md) apply to skills and their
   references too: no code copied or translated from GPL sources.
+
+## Other agent files
+
+- `AGENTS.md` stays nearly empty. What agents need goes in a skill.
+- No `CLAUDE.md`: Claude Code reads `AGENTS.md` only without one.
+- Hook scripts go in `.agents/hooks`.
 
 ## Vendored skills
 
