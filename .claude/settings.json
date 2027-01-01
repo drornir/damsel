@@ -2,7 +2,17 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "^(Bash|mcp__.*__create_pull_request)$",
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "Bash(gh *)",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/scripts/check-open-prs.py"
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__.*__create_pull_request",
         "hooks": [
           {
             "type": "command",
