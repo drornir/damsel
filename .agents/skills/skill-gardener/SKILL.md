@@ -2,7 +2,7 @@
 name: skill-gardener
 description: How Damsel keeps its agent skills alive and useful, by noticing when a skill is missing, wrong, stale or bloated and fixing it as part of normal work. Use whenever a task taught you something a future agent would need, a skill misled you or was out of date, you rediscovered something the hard way, at the end of a task, or when creating, changing, merging or pruning a skill.
 metadata:
-  author: Dror Nir
+  author: me@drornir.dev
   kind: preference
 ---
 

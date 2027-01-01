@@ -5,4 +5,4 @@ what to do, and why.
 
 - Keep `SKILL.md` to what an agent does while working. Reference material (kinds,
   writing advice, house rules) goes in `docs/`, so skills don't fill up with it.
-- Our skills have `author: Dror Nir`, the person, not the project name.
+- Our skills have `author: me@drornir.dev`, not the project name.
