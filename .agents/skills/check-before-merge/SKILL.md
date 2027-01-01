@@ -21,3 +21,8 @@ The PR description links its ticket with a
 - Keep it from linking: `ignore` or `skip`.
 
 Tickets are under the `Damsel` initiative, team `LIN`. Create one if none fits.
+
+## Gardening
+
+Run `skill-gardener` and `dev-docs-gardener` over the change and what you learned
+making it. Fixes go in the same pull request.
