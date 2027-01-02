@@ -183,6 +183,9 @@ Other systems also send these warnings for a C-STORE. The image is stored all th
 "Keep this image." The dataset is the image, in the context's transfer syntax. PS3.7
 9.1.1, 9.3.1, PS3.4 B.
 
+IDs that should be unique, worldwide or for one scanner, aren't always. So the same UID doesn't
+prove that it is the same image.
+
 | ID | Requirement | From |
 | --- | --- | --- |
 | DIMSE-MSG-032 | Damsel must answer 0000 only once the image is safely stored: it survives a crash or power loss right after the answer. Senders may delete their own copy. | PS3.4 B.2.2, Damsel, decided |

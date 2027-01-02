@@ -24,6 +24,8 @@ same ones.
 - **Start from a case with no fault.** If that one fails, the faulty ones prove nothing.
 - **Let the system pick ports** (port 0), and write only to a temporary directory. A test
   on a fixed port once broke a real run of the harness next to it.
+- **If timing matters, also run it while every core is busy.** One test passed alone each time, and
+  failed in a third of the runs on a busy machine.
 - **Run the harness's tests one at a time.** One run takes thousands of ports for half a
   minute, so two or three at once can fail with "Can't assign requested address".
 

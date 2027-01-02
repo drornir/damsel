@@ -23,11 +23,14 @@ Offsets start at 0. The standard counts from 1.
 | DIMSE-PDU-007 | The sub-items of user information must be accepted in any order. | PS3.8 9.3.2.3 |
 | DIMSE-PDU-008 | All other items must be accepted in any order too. | Damsel, proposed |
 | DIMSE-PDU-009 | A PDU of an unknown type must become the event `InvalidPdu` of the [state table](../../../tests/tla/dimse/state_machine.qnt). | PS3.8 9.2.3 |
-| DIMSE-PDU-010 | A PDU that is invalid must become `InvalidPdu` too. That means: a length that the tables below don't allow, an item that runs past the end of its parent or ends in the middle of a field, or a required item that is missing or there twice. | PS3.8 9.2.3, Damsel, proposed |
+| DIMSE-PDU-010 | A PDU that is invalid must become `InvalidPdu` too. That means: a length that the tables below don't allow, an item that runs past the end of its parent or ends in the middle of a field, or a required item that is missing. Three may be missing: see DIMSE-PDU-039, DIMSE-PDU-020 and DIMSE-NEG-036. | PS3.8 9.2.3, Damsel, proposed |
 | DIMSE-PDU-011 | The length of a PDU must be checked against the [limits](choices.md#limits) before reserving memory for it. | Damsel, proposed |
 | DIMSE-PDU-012 | A PDU must be accepted in any number of TCP reads, and several PDUs in one read. | Damsel, proposed |
 | DIMSE-PDU-013 | UIDs in PDUs must be sent without padding, unlike those in commands and datasets. | PS3.8 F.1, PS3.5 9.1 |
 | DIMSE-PDU-014 | NULs at the end of a UID must be dropped before comparing. Spaces must not: the name is unknown then. The three PACSs we test do the same. | Damsel, proposed |
+| DIMSE-PDU-038 | If an item that may come once comes again with the same contents, it must count once. For presentation contexts, that is once per ID. | Damsel, decided |
+| DIMSE-PDU-039 | If user information is missing, the PDU must be read as if only its sub-items were. | Damsel, decided |
+| DIMSE-PDU-040 | If an item that may come once comes again with other contents, the PDU must be treated as invalid. Another system could go by the other one, which can [get around a check](../principles.md). | Damsel, proposed |
 
 ## The seven types
 
@@ -175,7 +178,7 @@ So the control header is 1 or 3 for a command, and 0 or 2 for a dataset.
 | 1      | unrecognized PDU        | the type is none of the seven                                   |
 | 2      | unexpected PDU          | a good PDU that the state doesn't allow                         |
 | 4      | unrecognized parameter  | never: unknown items are skipped                                |
-| 5      | unexpected parameter    | a required item is missing, or there twice                      |
+| 5      | unexpected parameter    | a required item is missing, or there twice and not the same     |
 | 6      | invalid parameter value | a wrong length or value, or a P-DATA-TF over the maximum length |
 
 Reason 3 and source 1 are reserved.
@@ -203,9 +206,9 @@ and PS3.7 D.3.3 for the sub-items of user information.
 | `0x58` | [User identity, asked](#user-identity-asked-0x58)                      | 0 or 1                   | never                       |
 | `0x59` | [User identity, answered](#user-identity-answered-0x59)                | never                    | 0 or 1, if it was asked for |
 
-What to do with their contents is in [Negotiation](negotiation.md). A missing
-`0x51` or `0x52` is the exception to DIMSE-PDU-010: see
-DIMSE-PDU-020 and DIMSE-NEG-036.
+The numbers are those of the standard, and what Damsel sends. What it does if an item is missing or
+comes twice is in the [rules](#rules-for-all-pdus), and what it does with the contents in
+[Negotiation](negotiation.md).
 
 ### Application context (0x10)
 
@@ -227,7 +230,7 @@ PS3.8 9.3.2.2, table 9-13.
 | 0      | 1    | Type                    | `0x20`                                          | another item              |
 | 1      | 1    | Reserved                | 0                                               | ignore                    |
 | 2      | 2    | Length                  | depends on the sub-items                        | invalid                   |
-| 4      | 1    | Presentation context ID | odd, 1 to 255, different for each               | invalid                   |
+| 4      | 1    | Presentation context ID | odd, 1 to 255, different for each               | invalid, or DIMSE-PDU-038 |
 | 5      | 1    | Reserved                | 0                                               | ignore                    |
 | 6      | 1    | Reserved                | 0                                               | ignore                    |
 | 7      | 1    | Reserved                | 0                                               | ignore                    |

@@ -15,6 +15,7 @@ doesn't count.
   runs it.
 - Every new or changed test and check was [seen failing](../../../docs/dev/testing.md)
   on a fault it should catch. The description says what they don't cover.
+- The change fits our [principles](../../../docs/dev/principles.md).
 - The description links a [Linear ticket](../../../docs/dev/linear.md). Create one
   if none fits.
 - `skill-gardener` and `docs-dev-gardener` ran over the change and what you

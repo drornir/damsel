@@ -55,7 +55,7 @@ plays both roles.
 | **SCU**, **SCP** | Service Class User and Provider: who asks for something to be done, and who does it. Normally the requester is the SCU. |
 | **PDU** (Protocol Data Unit) | One packet of the lower layer. There are seven types. |
 | **PDV** (Presentation Data Value) | A piece of a command or dataset, inside a PDU. |
-| **UID** | A worldwide unique ID: numbers with dots, up to 64 characters, such as `1.2.840.10008.1.1`. |
+| **UID** | An ID that is meant to be unique worldwide: numbers with dots, up to 64 characters, such as `1.2.840.10008.1.1`. |
 | **Dataset** | An image, a search or a search result: a list of elements, each with a tag, a length and a value. |
 | **Tag** | The number of an element, written as group and element in hex: (0010,0020) is Patient ID. |
 | **VR** (Value Representation) | The type of an element's value, in two letters: UI is a UID, US a 16-bit number. |

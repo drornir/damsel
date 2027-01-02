@@ -129,8 +129,8 @@ pub fn cases() -> Vec<Case> {
             maximum: None,
             ..case(
                 "gets an answer without user information",
-                &["DIMSE-PDU-010"],
-                Ending::Aborted(2, 5),
+                &["DIMSE-PDU-039"],
+                Ending::Works,
             )
         },
         Case {
