@@ -49,6 +49,9 @@ crash. It is no help with reading bytes or with speed.
 - `mise run model` checks all models, such as the
   [DICOM connection](../../tests/tla/dimse/connection.qnt). It isn't part of
   `mise run check`. Its tools come with the first run.
+- A model can easily have more situations than a disk can hold. So a run stops when it has
+  used 8 GB, or when less than 5 GB are free, and it deletes what it wrote. Don't use
+  `quint verify` directly: it has no limit.
 - To ask a model a question: `mise run model dimse --ask 'bothDone'`.
 - A passing model needs planted faults as much as a test does: `mise run model --faults`.
   They are in a file next to the model.
