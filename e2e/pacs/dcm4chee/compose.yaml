@@ -6,6 +6,12 @@ name: damsel-dcm4chee
 services:
   ldap:
     image: dcm4che/slapd-dcm4chee:2.6.15-36.0
+    environment:
+      # The image sets the archive up with one other DICOM system that it can send
+      # images to. Make that the harness. Only read when the volumes are empty.
+      STORESCP_AE_TITLE: DAMSEL_E2E
+      STORESCP_HOST: host.docker.internal
+      STORESCP_PORT: 11190
     volumes:
       - ldap-data:/var/lib/openldap/openldap-data
       - ldap-config:/etc/openldap/slapd.d

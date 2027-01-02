@@ -40,6 +40,14 @@ pub struct Pacs {
     /// that have none. DICOM PS3.4, C.2.2.1.2 says that an unknown value matches
     /// whatever the query asks for.
     pub unknown_matches: bool,
+    /// Accepted difference: attributes that the PACS adds to images.
+    pub added_attributes: &'static [Tag],
+    /// Accepted difference: attributes that the PACS may change, as long as it keeps the
+    /// original value in Original Attributes Sequence.
+    pub changed_attributes: &'static [Tag],
+    /// Accepted difference: the numbers of images in pending replies to C-MOVE may be
+    /// wrong. Those in the final reply may not.
+    pub miscounts_pending: bool,
 }
 
 impl Pacs {
@@ -70,6 +78,22 @@ impl Pacs {
                     (Level::Image, tags::SOP_CLASS_UID),
                 ],
             },
+            added_attributes: match name {
+                // It needs an issuer to tell apart equal IDs from different hospitals, and
+                // makes one up. DICOM PS3.4, B.4.1.3 allows that, though with a warning in
+                // the reply to C-STORE, which dcm4chee doesn't give.
+                PacsName::Dcm4chee => &[tags::ISSUER_OF_PATIENT_ID],
+                PacsName::Orthanc | PacsName::Dcmqrscp => &[],
+            },
+            changed_attributes: match name {
+                // It makes some images match the rest of their series. The standard allows
+                // that in the same way as the issuer.
+                PacsName::Dcm4chee => &[tags::ACQUISITION_TIME],
+                PacsName::Orthanc | PacsName::Dcmqrscp => &[],
+            },
+            // dcm4chee sometimes counts an image both as completed and as remaining. Seen
+            // with 5.36.0, in about one of 45 runs.
+            miscounts_pending: matches!(name, PacsName::Dcm4chee),
         }
     }
 }

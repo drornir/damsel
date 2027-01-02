@@ -57,12 +57,16 @@ fn conversion(dataset: &InMemDicomObject, doing: &str) -> Result<Conversion, Err
 /// The value of an attribute without its padding. Several values are separated by
 /// backslashes, as in the encoded form.
 pub fn text(dataset: &InMemDicomObject, tag: Tag) -> Option<String> {
-    let value = dataset.get(tag)?.value().primitive()?.to_raw_str();
+    Some(trimmed(dataset.get(tag)?.value().primitive()?))
+}
+
+pub fn trimmed(value: &PrimitiveValue) -> String {
+    let value = value.to_raw_str();
     let values: Vec<_> = value
         .split('\\')
         .map(|value| value.trim_end_matches([' ', '\0']))
         .collect();
-    Some(values.join("\\"))
+    values.join("\\")
 }
 
 pub fn encode(
@@ -86,10 +90,15 @@ pub fn encode(
     Ok(bytes)
 }
 
-/// Decodes a dataset that the PACS sent in Implicit VR Little Endian.
-pub fn decode(bytes: &[u8], pacs: &Pacs, doing: &str) -> Result<InMemDicomObject, Error> {
+/// Decodes a dataset that the PACS sent.
+pub fn decode(
+    bytes: &[u8],
+    syntax: &TransferSyntax,
+    pacs: &Pacs,
+    doing: &str,
+) -> Result<InMemDicomObject, Error> {
     let called_ae = &pacs.called_ae;
-    let dataset = InMemDicomObject::read_dataset_with_ts(bytes, &IMPLICIT_VR_LITTLE_ENDIAN)
+    let dataset = InMemDicomObject::read_dataset_with_ts(bytes, syntax)
         .context(ReadReplySnafu { called_ae, doing })?;
     match conversion(&dataset, doing)? {
         Conversion::Done => Ok(dataset),

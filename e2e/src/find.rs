@@ -9,7 +9,7 @@ use dicom_dictionary_std::{StandardDataDictionary, tags, uids};
 use dicom_object::InMemDicomObject;
 
 use crate::{
-    charset::text,
+    charset::{IMPLICIT_VR_LITTLE_ENDIAN, text},
     dimse::associate,
     error::{Error, ProtocolSnafu},
     known_set::Image,
@@ -117,14 +117,14 @@ pub struct Query {
 }
 
 impl Query {
-    fn identifier(&self) -> InMemDicomObject {
+    /// The dataset to ask with. `attributes` are those that should be in the answers.
+    pub fn identifier(&self, attributes: &[Tag]) -> InMemDicomObject {
         let element =
             |tag, value: &str| DataElement::new(tag, vr(tag), PrimitiveValue::from(value));
         // Empty values ask for an attribute without matching it. Of a tag that comes
         // twice, the last one counts.
         InMemDicomObject::from_element_iter(
-            self.level
-                .attributes()
+            attributes
                 .iter()
                 .map(|&tag| element(tag, ""))
                 .chain(self.keys.iter().map(|(tag, value)| element(*tag, value)))
@@ -150,7 +150,15 @@ pub fn find(pacs: &Pacs, query: &Query) -> Result<Answers, Error> {
     };
     let doing = format!("finding {}", query.name);
     associate(pacs, sop_class, |association| {
-        association.send(0x0020, &[], &query.identifier(), &doing)?; // C-FIND-RQ
+        let identifier = query.identifier(query.level.attributes());
+        association.send(
+            sop_class,
+            &IMPLICIT_VR_LITTLE_ENDIAN,
+            0x0020, // C-FIND-RQ
+            &[],
+            &identifier,
+            &doing,
+        )?;
         let mut answers = Vec::new();
         loop {
             let reply = association.receive(&doing)?;
@@ -281,7 +289,7 @@ pub fn attribute_name(tag: Tag) -> String {
 }
 
 /// Whether an attribute is about the patient, or names any other person. Such values
-/// never go in the output.
+/// never go in the output. An attribute that isn't in the standard could be about anything.
 pub fn is_private(tag: Tag) -> bool {
-    tag.group() == 0x0010 || vr(tag) == VR::PN
+    tag.group() == 0x0010 || matches!(vr(tag), VR::PN | VR::UN)
 }

@@ -14,11 +14,11 @@ use crate::{
     pacs::Pacs,
 };
 
-/// Something that the PACS got wrong about a query.
+/// Something that the PACS got wrong.
 #[derive(Debug)]
 pub struct Difference {
-    /// What was asked for.
-    pub query: String,
+    /// What it was asked for, such as "finding study 2.25.1".
+    pub doing: String,
     pub problem: Problem,
 }
 
@@ -49,16 +49,42 @@ pub enum Problem {
         got: Option<String>,
         expected: String,
     },
+    /// Any other problem with an attribute, such as "was added".
+    Attribute {
+        object: String,
+        tag: Tag,
+        wrong: String,
+    },
+    /// The PACS says that it sent other numbers of images than what arrived.
+    Counts {
+        counts: Counts,
+        is_final: bool,
+        arrived: usize,
+    },
+    /// Instead of every image that is missing.
+    NeverConnected {
+        receiver: String,
+        images: usize,
+    },
+}
+
+/// The numbers of images in a reply to C-MOVE.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Counts {
+    pub remaining: u16,
+    pub completed: u16,
+    pub failed: u16,
+    pub warning: u16,
 }
 
 impl fmt::Display for Difference {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "finding {}: ", self.query)?;
+        write!(f, "{}: ", self.doing)?;
         match &self.problem {
             Problem::Failed { error } => write!(f, "{}", snafu::Report::from_error(error)),
             Problem::Status { status } => write!(f, "failed with status 0x{status:04X}"),
             Problem::Missing { object } => write!(f, "{object} is missing"),
-            Problem::Extra { object } => write!(f, "{object} should not be in the answer"),
+            Problem::Extra { object } => write!(f, "{object} should not be there"),
             Problem::Repeated { object } => write!(f, "{object} came more than once"),
             Problem::Value {
                 object,
@@ -68,12 +94,34 @@ impl fmt::Display for Difference {
             } => {
                 write!(f, "{object}: {} ", attribute_name(*tag))?;
                 match got {
-                    None => write!(f, "is not in the answer"),
+                    None => write!(f, "is missing"),
                     Some(got) if got.is_empty() => write!(f, "came back empty"),
                     Some(got) if is_private(*tag) => describe(expected, got, f),
                     Some(got) => write!(f, "should be {expected:?}, but is {got:?}"),
                 }
             }
+            Problem::Attribute { object, tag, wrong } => {
+                write!(f, "{object}: {} {wrong}", attribute_name(*tag))
+            }
+            Problem::Counts {
+                counts,
+                is_final,
+                arrived,
+            } => write!(
+                f,
+                "{arrived} images arrived, but {} reply counts {} completed, {} failed, \
+                 {} with a warning and {} remaining",
+                if *is_final { "the final" } else { "a pending" },
+                counts.completed,
+                counts.failed,
+                counts.warning,
+                counts.remaining
+            ),
+            Problem::NeverConnected { receiver, images } => write!(
+                f,
+                "none of the {images} images arrived, and the PACS has never connected to \
+                 {receiver}"
+            ),
         }
     }
 }
@@ -112,7 +160,7 @@ pub fn check<'a>(
     for query in queries {
         let mut report = |problem| {
             report(Difference {
-                query: query.name.clone(),
+                doing: format!("finding {}", query.name),
                 problem,
             });
         };

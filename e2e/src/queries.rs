@@ -11,7 +11,30 @@ use crate::{
 
 /// One for every image, by its UID.
 pub fn presence<'a>(images: impl IntoIterator<Item = &'a Image>) -> Vec<Query> {
-    objects(Level::Image, images).iter().map(one).collect()
+    presence_of(Level::Image, images)
+}
+
+/// One for every study, series or image that the images belong to.
+fn presence_of<'a>(level: Level, images: impl IntoIterator<Item = &'a Image>) -> Vec<Query> {
+    objects(level, images).iter().map(one).collect()
+}
+
+fn unknown_study() -> Query {
+    query(
+        "a study with an unknown UID".to_owned(),
+        Level::Study,
+        vec![(tags::STUDY_INSTANCE_UID, new_uid())],
+    )
+}
+
+/// Images to move: all of them by study, and some again by series and by image.
+pub fn moves<'a>(images: impl Iterator<Item = &'a Image> + Clone) -> Vec<Query> {
+    let some = images.clone().step_by(7);
+    let mut queries = presence_of(Level::Study, images);
+    queries.extend(presence_of(Level::Series, some.clone()));
+    queries.extend(presence_of(Level::Image, some));
+    queries.push(unknown_study());
+    queries
 }
 
 /// Names to look for, what they are in the output, and the character set to ask in.
@@ -110,11 +133,7 @@ pub fn all(set: &KnownSet) -> Vec<Query> {
             .map(one),
     );
 
-    queries.push(query(
-        "a study with an unknown UID".to_owned(),
-        Level::Study,
-        vec![(tags::STUDY_INSTANCE_UID, new_uid())],
-    ));
+    queries.push(unknown_study());
     for (parents, what, level) in [
         (&studies, "a series with an unknown UID", Level::Series),
         (&series, "an image with an unknown UID", Level::Image),
