@@ -8,6 +8,9 @@ metadata:
 
 # Check before merge
 
+Run this on every pull request, right before merging it. Having read it earlier
+doesn't count.
+
 - `mise run check` passes on the code being merged. There is no CI, so nothing else
   runs it.
 - The description links a [Linear ticket](../../../docs/dev/linear.md). Create one

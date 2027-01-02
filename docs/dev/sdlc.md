@@ -23,7 +23,10 @@ plan, and leave a comment saying what changed and why.
 Take an issue that nothing blocks. Changes go through a pull request
 [linked to its issue](linear.md), pass the
 [`check-before-merge` skill](../../.agents/skills/check-before-merge/SKILL.md), and are
-squash merged.
+squash merged. Agents open and merge them without asking.
+
+The checks run on your machine, with `mise run check`. There is no CI, because
+everything stays on the machine.
 
 An issue is often one pull request, but it can take several, and one pull request can
 cover several issues. Do what fits the work.
