@@ -8,3 +8,5 @@ and why.
   stay small.
 - Put several pages on one topic in a folder, so that `docs/dev/` stays easy to scan. The
   folder's homepage is `index.md`.
+- If a formal file, such as a Quint model, says it all, it is the documentation. Link to it
+  instead of keeping a copy in a page, and a script to compare the two.

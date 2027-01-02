@@ -230,7 +230,7 @@ module connection {
   pure val OWN = Set(
     ProgramAnswers, Artim, ConnectTimeout, AnswerTimeout, ReleaseTimeout, IdleTimeout)
 
-  /// The timeouts that end in event 15, by the state that they watch.
+  /// The timeouts that end in `Abort`, by the state that they watch.
   pure val TIMEOUTS = Map(
     4 -> ConnectTimeout, 5 -> AnswerTimeout, 6 -> IdleTimeout,
     7 -> ReleaseTimeout, 10 -> ReleaseTimeout, 11 -> ReleaseTimeout)
@@ -261,7 +261,7 @@ module connection {
     EVENTS.exists(event => mustHappen(role, event, reasons))
 
   /// No side ever waits for the other one or the network alone. To see what a timeout is
-  /// for, take it away: mise run model 'eachMovesOn(OWN.exclude(Set(ReleaseTimeout)))'
+  /// for, take it away below: eachMovesOn(OWN.exclude(Set(ReleaseTimeout)))
   def eachMovesOn(reasons: Set[Reason]): bool =
     ROLES.forall(role => isDone(role) or movesOn(role, reasons))
 

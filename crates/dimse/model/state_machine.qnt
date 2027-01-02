@@ -1,6 +1,23 @@
-/// The state machine that `crates/dimse` is to have, for one side of a connection. It is
-/// docs/dev/dimse/connection.md in Quint, and that page explains the states, events and
-/// actions. `check.py` compares the two.
+/// The specification of the DICOM connection: what one side does when something happens. It
+/// is PS3.8 9.2 of the DICOM standard, and `crates/dimse` is to follow it exactly.
+/// docs/dev/dimse/connection.md has an introduction, and the rules that don't fit in here.
+///
+/// A connection is always in one of 13 states. What it waits for, and who can be in it, where
+/// the requester is the side that opened the association:
+///
+///   Sta1   nothing: there is no connection                                     both
+///   Sta2   the A-ASSOCIATE-RQ, on a connection that just opened                acceptor
+///   Sta3   our program to accept or reject                                     acceptor
+///   Sta4   the TCP connection to open                                          requester
+///   Sta5   the A-ASSOCIATE-AC or A-ASSOCIATE-RJ                                requester
+///   Sta6   anything: the association is open                                   both
+///   Sta7   the A-RELEASE-RP, after we asked for the release                    both
+///   Sta8   our program to answer the release that the other side asked for     both
+///   Sta9   our program to answer, after both asked at once                     requester
+///   Sta10  the A-RELEASE-RP, after both asked at once                          acceptor
+///   Sta11  the A-RELEASE-RP, after both asked at once and we answered          requester
+///   Sta12  our program to answer, after both asked and the other side answered acceptor
+///   Sta13  the other side to close. The association is over                    both
 module state_machine {
   /// Who opened the connection, and who took it.
   type Role = Requester | Acceptor
@@ -8,11 +25,23 @@ module state_machine {
   /// `OtherVersionRq` is an A-ASSOCIATE-RQ for a protocol version that we don't speak.
   type Pdu =
     | AssociateRq | OtherVersionRq | AssociateAc | AssociateRj | Data
-    | ReleaseRq | ReleaseRp | AbortPdu | InvalidPdu
+    | ReleaseRq | ReleaseRp | AbortPdu
+    | InvalidPdu      // or of an unknown type. DIMSE-PDU-009, DIMSE-PDU-010
 
   type Event =
-    | Open | TcpIsOpen | TcpComesIn | TcpClosed | TimerRanOut | Got(Pdu)
-    | Accept | Reject | SendData | AskRelease | AnswerRelease | Abort
+    // From our program.
+    | Open            // it wants to open an association
+    | Accept | Reject
+    | SendData
+    | AskRelease | AnswerRelease
+    | Abort
+    // From the network.
+    | TcpIsOpen       // the connection that we opened is there
+    | TcpComesIn      // someone opened a connection to us
+    | TcpClosed       // or it broke, or could not be opened
+    | Got(Pdu)
+    // The ARTIM timer. It runs only in Sta2 and Sta13.
+    | TimerRanOut
 
   /// What a program gets to hear.
   type News =
@@ -23,7 +52,12 @@ module state_machine {
     | Dial | TakeConnection | Close | StartTimer | StopTimer | Send(Pdu)
     | Tell(News)
 
-  /// Every action of the spec: what to do, in order, and the next state.
+  /// Every action: what to do, in this order, and the next state. What the names don't say:
+  ///
+  /// - Starting the timer starts it again if it runs. Stopping it does nothing if it doesn't.
+  /// - The A-ABORT has source 0 in AA-1, and source 2 in AA-7 and AA-8.
+  /// - AA-3 also tells by whom, which is the source in the A-ABORT. In AA-8 it was our side.
+  ///
   /// The name can't be ACTIONS: TLC, the checker, fails on that word.
   pure val ACTION_TABLE: str -> { do: List[Do], next: int } = Map(
     "AE-1"  -> { do: [Dial], next: 4 },
@@ -60,7 +94,8 @@ module state_machine {
     "AR-8, as acceptor"   -> { do: [Tell(ReleaseAsked)], next: 10 },
   )
 
-  /// The spec's table, in its order. "-" is an empty cell.
+  /// Which action for which event and state. "-" is an empty cell, and `actionFor` has the
+  /// rules for those. The order is that of table 9-10 in the standard.
   pure val STATE_TABLE: Event -> List[str] = Map(
     // State            1       2       3       4       5       6       7       8       9       10      11      12      13
     Open             -> ["AE-1", "-",    "-",    "-",    "-",    "-",    "-",    "-",    "-",    "-",    "-",    "-",    "-"],
