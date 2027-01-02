@@ -18,7 +18,7 @@ The driver turns what happens on the socket, the timer and in the program into e
 carries out the actions in order. The standard calls the program the "service user",
 and this machine the "service provider".
 
-**[state_machine.qnt](../../../tla/dimse/state_machine.qnt) is the specification**:
+**[state_machine.qnt](../../../tests/tla/dimse/state_machine.qnt) is the specification**:
 the states, the events, the actions and the table. It is written in
 [Quint](../testing.md#models), so that a checker can try every order of events with two such
 machines and a network in between. Run `mise run model` after changing it.

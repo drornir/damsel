@@ -172,7 +172,7 @@ fn passed() {
     let pacs = &run.results.pacs[0];
     assert_eq!(pacs.name, PacsName::Orthanc);
     assert_eq!(pacs.called_ae.to_string(), "ORTHANC");
-    // The fake PACS is made with dicom-rs. It isn't the one of tests/e2e/pacs.
+    // The fake PACS is made with dicom-rs. It isn't the one of tests/e2e/other-pacs.
     let implementation = pacs.implementation.as_ref().unwrap();
     let text = |text: &Option<Text>| text.as_ref().unwrap().to_string();
     assert_eq!(
@@ -453,8 +453,11 @@ fn hides_who_ran_it_and_where() {
             "could not read or write ~/.cache/a.dcm",
         ),
         (
-            format!("'{}/pacs/orthanc/compose.yaml'", env!("CARGO_MANIFEST_DIR")),
-            "'tests/e2e/pacs/orthanc/compose.yaml'",
+            format!(
+                "'{}/other-pacs/orthanc/compose.yaml'",
+                env!("CARGO_MANIFEST_DIR")
+            ),
+            "'tests/e2e/other-pacs/orthanc/compose.yaml'",
         ),
         (format!("/tmp/{user}/a"), "/tmp/[user]/a"),
         (format!("x{user}x"), &format!("x{user}x")),

@@ -22,7 +22,7 @@ Offsets start at 0. The standard counts from 1.
 | DIMSE-PDU-006 | Items must be sent in increasing order of their type. For the sub-items of user information, some old systems rely on that. | PS3.8 9.3.1, 9.3.2.3 |
 | DIMSE-PDU-007 | The sub-items of user information must be accepted in any order. | PS3.8 9.3.2.3 |
 | DIMSE-PDU-008 | All other items must be accepted in any order too. | Damsel, proposed |
-| DIMSE-PDU-009 | A PDU of an unknown type must become the event `InvalidPdu` of the [state table](../../../tla/dimse/state_machine.qnt). | PS3.8 9.2.3 |
+| DIMSE-PDU-009 | A PDU of an unknown type must become the event `InvalidPdu` of the [state table](../../../tests/tla/dimse/state_machine.qnt). | PS3.8 9.2.3 |
 | DIMSE-PDU-010 | A PDU that is invalid must become `InvalidPdu` too. That means: a length that the tables below don't allow, an item that runs past the end of its parent or ends in the middle of a field, or a required item that is missing or there twice. | PS3.8 9.2.3, Damsel, proposed |
 | DIMSE-PDU-011 | The length of a PDU must be checked against the [limits](choices.md#limits) before reserving memory for it. | Damsel, proposed |
 | DIMSE-PDU-012 | A PDU must be accepted in any number of TCP reads, and several PDUs in one read. | Damsel, proposed |

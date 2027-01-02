@@ -1,4 +1,4 @@
-//! How `tests/e2e/pacs` sets up each PACS.
+//! How `tests/e2e/other-pacs` sets up each PACS.
 
 use std::collections::BTreeMap;
 
@@ -14,7 +14,7 @@ pub struct Setup {
     /// passwords.
     pub files: BTreeMap<String, String>,
     /// Whether the harness started the PACS itself, without any data, so that this is what
-    /// ran. Otherwise it's only how `tests/e2e/pacs` would start it.
+    /// ran. Otherwise it's only how `tests/e2e/other-pacs` would start it.
     #[serde(default)]
     pub is_certain: bool,
 }
@@ -27,24 +27,30 @@ pub fn files(pacs: PacsName) -> (&'static str, &'static [(&'static str, &'static
             "dcm4che/dcm4chee-arc-psql:",
             &[(
                 "compose.yaml",
-                include_str!("../pacs/dcm4chee/compose.yaml"),
+                include_str!("../other-pacs/dcm4chee/compose.yaml"),
             )],
         ),
         PacsName::Orthanc => (
             "orthancteam/orthanc:",
-            &[("compose.yaml", include_str!("../pacs/orthanc/compose.yaml"))],
+            &[(
+                "compose.yaml",
+                include_str!("../other-pacs/orthanc/compose.yaml"),
+            )],
         ),
         PacsName::Dcmqrscp => (
             "dcmtk=",
             &[
                 (
                     "compose.yaml",
-                    include_str!("../pacs/dcmqrscp/compose.yaml"),
+                    include_str!("../other-pacs/dcmqrscp/compose.yaml"),
                 ),
-                ("Dockerfile", include_str!("../pacs/dcmqrscp/Dockerfile")),
+                (
+                    "Dockerfile",
+                    include_str!("../other-pacs/dcmqrscp/Dockerfile"),
+                ),
                 (
                     "dcmqrscp.cfg",
-                    include_str!("../pacs/dcmqrscp/dcmqrscp.cfg"),
+                    include_str!("../other-pacs/dcmqrscp/dcmqrscp.cfg"),
                 ),
             ],
         ),

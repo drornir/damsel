@@ -92,7 +92,7 @@ or while writing this spec with DCMTK 3.7.0. Damsel must be able to work with al
 | `dcmqrscp` | Takes 16 associations at once by default |
 | `dcmqrscp` | Closes the connection right after an A-ASSOCIATE-RJ, instead of waiting for the other side |
 | DCMTK | Sends `0xFF` in byte 6 of each offered presentation context, which is reserved |
-| DCMTK | The requester of a release closes the connection, as in the [table](../../../tla/dimse/state_machine.qnt) |
+| DCMTK | The requester of a release closes the connection, as in the [table](../../../tests/tla/dimse/state_machine.qnt) |
 | Docker Desktop | Drops some later connections to a container if the side that answers the release closes first |
 | PACSs | Turn down transfer syntaxes that they don't take, so a sender has to offer Implicit VR Little Endian too, and convert |
 

@@ -72,19 +72,19 @@ fn run(command: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// The PACS as it runs from `tests/e2e/pacs`.
+/// The PACS as it runs from `tests/e2e/other-pacs`.
 #[derive(Clone)]
 pub struct Compose {
     pacs: PacsName,
     /// The program.
     docker: PathBuf,
-    /// `tests/e2e/pacs`.
+    /// `tests/e2e/other-pacs`.
     dir: PathBuf,
 }
 
 impl Compose {
     pub fn new(pacs: PacsName) -> Self {
-        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/pacs");
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/other-pacs");
         Self::with(pacs, Path::new("docker"), Path::new(dir))
     }
 
@@ -128,8 +128,8 @@ impl Compose {
         self.docker(doing, &mut command).map(drop)
     }
 
-    /// Fails if the files in `tests/e2e/pacs` aren't those that the harness was built with.
-    /// Others could delete what isn't ours, and run what the results don't tell.
+    /// Fails if the files in `tests/e2e/other-pacs` aren't those that the harness was built
+    /// with. Others could delete what isn't ours, and run what the results don't tell.
     fn check_files(&self) -> Result<(), Error> {
         let (_, files) = setup::files(self.pacs);
         for (name, content) in files {
