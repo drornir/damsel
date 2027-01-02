@@ -6,7 +6,7 @@ last_updated: 2027-01-02
 
 What our programs write is read by people, by other programs, and from files. These are the
 rules for all of it. The test harness follows them today, in
-[color.rs](../../e2e/src/color.rs).
+[color.rs](../../tests/e2e/src/color.rs).
 
 ## When to color
 

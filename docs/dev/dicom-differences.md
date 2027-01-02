@@ -28,4 +28,4 @@ never filled in, and doesn't tell.
 A search that leaves the attribute empty, or asks for `*`, matches everything, so it
 does return them.
 
-In the harness, this is `unknown_matches` in [pacs.rs](../../e2e/src/pacs.rs).
+In the harness, this is `unknown_matches` in [pacs.rs](../../tests/e2e/src/pacs.rs).

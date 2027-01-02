@@ -20,7 +20,8 @@ Damsel is at the very beginning: there are no DICOM features yet.
 | `apps/store`       | The storage server, a wrapper around `crates/storage`                 |
 | `apps/converter`   | Converts images between formats                                       |
 | `apps/proxy`       | Optional: adds what scanners and workstations lack, such as TLS, auth |
-| `e2e`              | Test harness that checks a running PACS from the outside              |
+| `tests/e2e`        | Test harness that checks a running PACS from the outside              |
+| `tla`              | Specifications that a checker tries out, written in Quint             |
 | `kubernetes`       | Kubernetes files (empty for now)                                      |
 | `docs/dev`         | How we build Damsel, for the people and agents working on it          |
 

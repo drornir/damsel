@@ -8,6 +8,8 @@ A test that passes proves nothing until you have seen it fail. Our harness passe
 PACSs while it would have missed swapped pixels, because all its fake images had the
 same ones.
 
+- **Unit tests live next to the code they test.** The top-level `tests/` is for what checks
+  Damsel from the outside.
 - **Break it and watch.** Break the code that a test guards, one fault at a time, and
   make sure that a test fails for the right reason. If none does, that is a blind spot.
   Put the code back.
@@ -30,10 +32,10 @@ PACS that does all this: a new check there needs a fault that it catches.
 
 ## Real PACSs
 
-`cargo run --release -p damsel-e2e -- all` starts each PACS in `e2e/pacs`, runs every check
-on it, deletes it, and sums up. It needs Docker and about 6 minutes. Run it after a change to
-what the checks send, expect or count, as the tests only know fake PACSs. `--help` has the
-rest.
+`cargo run --release -p damsel-e2e -- all` starts each PACS in `tests/e2e/pacs`, runs every
+check on it, deletes it, and sums up. It needs Docker and about 6 minutes. Run it after a
+change to what the checks send, expect or count, as the tests only know fake PACSs. `--help`
+has the rest.
 
 ## Models
 
@@ -44,11 +46,11 @@ crash. It is no help with reading bytes or with speed.
 
 - **The model is the specification.** Don't repeat in a page what it says. Explain it in
   comments, and link to it.
-- `mise run model` checks the [DICOM connection](../../crates/dimse/model/connection.qnt).
+- `mise run model` checks the [DICOM connection](../../tla/dimse/connection.qnt).
   It isn't part of `mise run check`. Its tools come with the first run.
 - A passing model needs planted faults as much as a test does. After changing one, break a
   few lines and see that it fails.
-- It lives next to the code that it plans. Say in it what it leaves out.
+- Models are in `tla/`, with a folder for each topic. Say in a model what it leaves out.
 - It checks the design, not the code. Nothing compares the two yet.
 - Why Quint and not TLA+: it has types, reads like code, and is checked by the same checker,
   TLC. In a trial both found the same planted bugs. TLA+ is better at showing that a detailed

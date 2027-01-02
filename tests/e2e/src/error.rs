@@ -184,7 +184,7 @@ pub enum Error {
 
     #[snafu(display(
         "already there, running or not: {pacs}. Someone may still need that, so nothing was \
-         started or deleted. Run `docker compose down -v` in its directory in e2e/pacs to \
+         started or deleted. Run `docker compose down -v` in its directory in tests/e2e/pacs to \
          delete it with all of its images, or add --delete-data"
     ))]
     AlreadyThere { pacs: String },
@@ -194,7 +194,7 @@ pub enum Error {
 
     #[snafu(display(
         "could not delete {pacs}, so it may still be running. Delete it with `docker compose \
-         down -v` in e2e/pacs/{pacs}"
+         down -v` in tests/e2e/pacs/{pacs}"
     ))]
     LeftBehind {
         pacs: PacsName,
