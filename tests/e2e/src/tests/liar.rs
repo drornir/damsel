@@ -31,6 +31,8 @@ pub enum Fault {
     Stored(fn(&mut Vec<Entry>)),
     /// Gets what a C-FIND asks for, and changes the answers.
     Answers(fn(&InMemDicomObject, &mut Vec<InMemDicomObject>)),
+    /// The status of each answer to a C-FIND, by its number.
+    Pending(fn(usize) -> u16),
     /// Changes the images that a C-MOVE sends, and the final counts.
     Moves(fn(&mut Vec<Image>, &mut Counts)),
     /// Does what a C-FIND or a C-MOVE asks for, but ends it with this status.
@@ -71,9 +73,13 @@ pub fn liar(fault: Fault, harness: Pacs) -> Pacs {
                     if let Fault::Answers(tamper) = fault {
                         tamper(&dataset, &mut answers);
                     }
-                    for answer in answers {
-                        let answer = charset::encode(&answer, &IMPLICIT_VR_LITTLE_ENDIAN, "test");
-                        let reply = reply(&request, 0xFF00, Some(&answer.unwrap()));
+                    for (number, answer) in answers.iter().enumerate() {
+                        let status = match fault {
+                            Fault::Pending(status) => status(number),
+                            _ => 0xFF00,
+                        };
+                        let answer = charset::encode(answer, &IMPLICIT_VR_LITTLE_ENDIAN, "test");
+                        let reply = reply(&request, status, Some(&answer.unwrap()));
                         send(&mut association, reply);
                     }
                     send(&mut association, reply(&request, last_status, None));
@@ -510,6 +516,27 @@ const CASES: &[(&str, Fault, &[Said])] = &[
             Check::Find,
             &["finding studies with StudyID 2: study #1 came more than once"],
         )],
+    ),
+    (
+        "says in its first answer that it ignores a key, but not in the others",
+        Fault::Pending(|number| if number == 0 { 0xFF01 } else { 0xFF00 }),
+        &[
+            // It gets one answer to each of its queries.
+            (Check::Store, &[]),
+            (
+                Check::Find,
+                &[
+                    "finding all *: * answers have status 0xFF00 instead of 0xFF01, though the \
+                     PACS doesn't support every key",
+                    "finding CT series of *: 1 of 2 answers have status 0xFF00 instead of 0xFF01, \
+                     though the PACS doesn't support every key",
+                    "finding studies *: * answers have status 0xFF00 instead of 0xFF01, though \
+                     the PACS doesn't support every key",
+                    "finding patients *: 1 of 2 answers have status 0xFF00 instead of 0xFF01, \
+                     though the PACS doesn't support every key",
+                ],
+            ),
+        ],
     ),
     (
         "takes Hebrew names for Latin-1",

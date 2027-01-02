@@ -366,6 +366,15 @@ fn keeps_different_problems_apart() {
             find(value(id, "a\" b", "3")),
             true,
         ),
+        // Whatever it was asked for, and however many answers it gave.
+        (
+            find(Problem::HiddenUnsupportedKey { answers: 1, of: 2 }),
+            finding(
+                "all studies",
+                Problem::HiddenUnsupportedKey { answers: 3, of: 3 },
+            ),
+            true,
+        ),
         // Wherever it is found.
         (
             find(value(id, "1", "2")),

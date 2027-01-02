@@ -144,6 +144,9 @@ impl Query {
 
 pub struct Answers {
     pub answers: Vec<InMemDicomObject>,
+    /// How many of them came with status 0xFF00, which says that the PACS supports every
+    /// key of the query. The others came with 0xFF01.
+    pub full: usize,
     /// The status that the PACS ended with. Anything but 0 is a failure.
     pub status: u16,
 }
@@ -164,13 +167,15 @@ pub fn find(pacs: &Pacs, query: &Query) -> Result<Answers, Error> {
             dataset: &identifier,
         };
         association.send(&request, &doing)?;
-        let mut answers = Vec::new();
+        let (mut answers, mut full) = (Vec::new(), 0);
         loop {
             let reply = association.receive(&doing)?;
             match (reply.status, reply.dataset) {
-                // Pending. 0xFF01 adds that the PACS doesn't support all the keys,
-                // which shows in the answer.
-                (0xFF00 | 0xFF01, Some(answer)) => answers.push(answer),
+                // Pending.
+                (status @ (0xFF00 | 0xFF01), Some(answer)) => {
+                    answers.push(answer);
+                    full += usize::from(status == 0xFF00);
+                }
                 (0xFF00 | 0xFF01, None) => {
                     return ProtocolSnafu {
                         called_ae: &pacs.called_ae,
@@ -179,7 +184,13 @@ pub fn find(pacs: &Pacs, query: &Query) -> Result<Answers, Error> {
                     }
                     .fail();
                 }
-                (status, _) => return Ok(Answers { answers, status }),
+                (status, _) => {
+                    return Ok(Answers {
+                        answers,
+                        full,
+                        status,
+                    });
+                }
             }
         }
     })

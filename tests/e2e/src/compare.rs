@@ -92,6 +92,12 @@ pub enum Problem {
     Status {
         status: u16,
     },
+    /// Answers came with status 0xFF00, though the PACS doesn't support every key of the
+    /// query. DICOM PS3.4, C.4.1.1.4 wants 0xFF01 for all of them.
+    HiddenUnsupportedKey {
+        answers: usize,
+        of: usize,
+    },
     Missing {
         object: Name,
     },
@@ -242,6 +248,11 @@ impl fmt::Display for Difference {
                 write!(f, "{}", snafu::Report::from_error(error))
             }
             Problem::Status { status } => write!(f, "failed with status 0x{status:04X}"),
+            Problem::HiddenUnsupportedKey { answers, of } => write!(
+                f,
+                "{answers} of {of} answers have status 0xFF00 instead of 0xFF01, though the PACS \
+                 doesn't support every key"
+            ),
             Problem::Missing { object } => write!(f, "{object} is missing"),
             Problem::Extra { object } => match &object.uid {
                 // It comes from the PACS, so it can be anything.
@@ -365,6 +376,9 @@ pub fn check<'a>(
                 status: answers.status,
             }));
         }
+        check_support(pacs, query.level, &answers, report)
+            .into_iter()
+            .for_each(|problem| report(wrong(problem)));
         let (ignored, keys): (Vec<_>, Vec<_>) = query
             .keys
             .iter()
@@ -380,6 +394,39 @@ pub fn check<'a>(
             .for_each(|problem| report(wrong(problem)));
     }
     Ok(())
+}
+
+/// Whether the PACS hides that it doesn't support every key. That it doesn't shows in an
+/// answer that leaves out such a key, or that has status 0xFF01.
+///
+/// Any other key that is left out is a difference of its own.
+fn check_support(
+    pacs: &Pacs,
+    level: Level,
+    answers: &Answers,
+    report: &mut impl FnMut(Finding),
+) -> Option<Problem> {
+    let Answers { answers, full, .. } = answers;
+    let mut unsupported = pacs.unsupported_keys.iter().filter(|(of, _)| *of == level);
+    let leaves_out =
+        unsupported.any(|(_, tag)| answers.iter().any(|answer| text(answer, *tag).is_none()));
+    // Such a PACS knows about 0xFF01, so there is nothing to accept.
+    let is_mixed = (1..answers.len()).contains(full);
+    if *full == 0 || !(is_mixed || leaves_out) {
+        return None;
+    }
+    if pacs.hides_unsupported_keys && !is_mixed {
+        report(Finding::Accepted(Accepted {
+            kind: AcceptedKind::HiddenUnsupportedKey,
+            level: Some(level),
+            tag: None,
+        }));
+        return None;
+    }
+    Some(Problem::HiddenUnsupportedKey {
+        answers: *full,
+        of: answers.len(),
+    })
 }
 
 /// The accepted differences between the objects that the PACS found and those that it

@@ -38,6 +38,9 @@ pub struct Pacs {
     /// and leaves out of its answers. DICOM PS3.4, C.2.2.1.3 allows that, for optional
     /// keys only.
     pub unsupported_keys: &'static [(Level, Tag)],
+    /// Accepted difference: answers that leave out an unsupported key have status 0xFF00,
+    /// though DICOM PS3.4, C.4.1.1.4 wants 0xFF01.
+    pub hides_unsupported_keys: bool,
     /// Accepted difference if false: a query for, say, a study ID leaves out studies
     /// that have none. DICOM PS3.4, C.2.2.1.2 says that an unknown value matches
     /// whatever the query asks for.
@@ -65,6 +68,8 @@ pub struct Accepted {
 pub enum AcceptedKind {
     /// See [`Pacs::unsupported_keys`].
     UnsupportedKey,
+    /// See [`Pacs::hides_unsupported_keys`].
+    HiddenUnsupportedKey,
     /// See [`Pacs::unknown_matches`].
     UnknownLeftOut,
     /// See [`Pacs::added_attributes`].
@@ -82,6 +87,7 @@ impl AcceptedKind {
     pub fn what(self) -> &'static str {
         match self {
             Self::UnsupportedKey => "Ignores a key in searches, and leaves it out of the answers",
+            Self::HiddenUnsupportedKey => "Doesn't say that it ignores a key in searches",
             Self::UnknownLeftOut => "Leaves out of a search what has no value there",
             Self::AddedAttribute => "Adds an attribute to images",
             Self::ChangedAttribute => "Changes an attribute of images",
@@ -96,6 +102,10 @@ impl AcceptedKind {
             Self::UnsupportedKey => {
                 "DICOM lets a PACS ignore an optional key when it searches, and leave it out of \
                  its answers (PS3.4, C.2.2.1.3)."
+            }
+            Self::HiddenUnsupportedKey => {
+                "DICOM wants such answers to have status 0xFF01 instead of 0xFF00 (PS3.4, \
+                 C.4.1.1.4). Damsel will do that, but has to work with PACSs that don't."
             }
             Self::UnknownLeftOut => {
                 "DICOM wants a search for a value to also return what has no value there (PS3.4, \
@@ -148,6 +158,8 @@ impl Pacs {
                     (Level::Image, tags::SOP_CLASS_UID),
                 ],
             },
+            // Seen with DCMTK 3.6.9 and 3.7.0.
+            hides_unsupported_keys: matches!(name, PacsName::Dcmqrscp),
             added_attributes: match name {
                 // It needs an issuer to tell apart equal IDs from different hospitals, and
                 // makes one up. DICOM PS3.4, B.4.1.3 allows that, though with a warning in

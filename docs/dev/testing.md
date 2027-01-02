@@ -37,6 +37,10 @@ runs every check on it, deletes it, and sums up. It needs Docker and about 6 min
 it after a change to what the checks send, expect or count, as the tests only know fake
 PACSs. `--help` has the rest.
 
+Where a PACS does something else than we expect, `pacs.rs` lists that as an accepted difference,
+with the reason. It counts for that PACS only, which is why we test three. Damsel is held to the
+standard, except for [what we do differently](dicom-differences.md).
+
 Two more are worth it now and then, such as before a release or after a change to sockets or
 buffers:
 

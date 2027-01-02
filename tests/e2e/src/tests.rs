@@ -94,6 +94,7 @@ fn pacs(addr: String) -> Pacs {
         addr,
         called_ae: "FAKE".to_owned(),
         unsupported_keys: &[],
+        hides_unsupported_keys: false,
         unknown_matches: true,
         added_attributes: &[],
         changed_attributes: &[],
@@ -220,14 +221,23 @@ fn find_with(
     images: Vec<Image>,
     tamper: impl Fn(&mut Vec<InMemDicomObject>) + Send + 'static,
 ) -> Pacs {
+    find_with_status(images, tamper, |_| 0xFF00)
+}
+
+/// `status` gives that of each answer, by its number.
+fn find_with_status(
+    images: Vec<Image>,
+    tamper: impl Fn(&mut Vec<InMemDicomObject>) + Send + 'static,
+    status: impl Fn(usize) -> u16 + Send + 'static,
+) -> Pacs {
     fake_pacs(move |mut association| {
         while let Some((request, identifier)) = receive(&mut association) {
             let mut answers = answers(&images, &identifier);
             tamper(&mut answers);
-            for answer in answers {
+            for (number, answer) in answers.into_iter().enumerate() {
                 let answer =
                     charset::encode(&answer, &IMPLICIT_VR_LITTLE_ENDIAN, "testing").unwrap();
-                let mut split = reply(&request, 0xFF00, Some(&answer));
+                let mut split = reply(&request, status(number), Some(&answer));
                 let together = split.split_off(split.len() / 2);
                 for fragment in split {
                     send(&mut association, vec![fragment]);
@@ -628,6 +638,69 @@ fn accepts_unsupported_keys_only_from_the_list() {
         differences.is_empty() && accepted.is_empty(),
         "{accepted:?}"
     );
+}
+
+#[test]
+fn wants_to_know_of_unsupported_keys() {
+    const KEY: Tag = tags::MODALITIES_IN_STUDY;
+    /// Of the five answers, the first that leaves out the key, the first with status 0xFF01,
+    /// and how many should have had it.
+    type Case = (usize, usize, Option<usize>);
+    let none = 5;
+    let cases: [Case; 8] = [
+        (none, none, None),
+        // It could be about a key that it ignores, but does return.
+        (none, 0, None),
+        (none, 4, Some(4)),
+        (0, 0, None),
+        (0, none, Some(5)),
+        (0, 1, Some(1)),
+        (4, none, Some(5)),
+        (4, 4, Some(4)),
+    ];
+    for case @ (leaves_out, says_so, expected) in cases {
+        for hides_unsupported_keys in [false, true] {
+            let set = confirmed_set();
+            let tamper = move |answers: &mut Vec<InMemDicomObject>| {
+                for answer in &mut answers[leaves_out..] {
+                    answer.remove_element(KEY);
+                }
+            };
+            let status = move |number| if number < says_so { 0xFF00 } else { 0xFF01 };
+            let pacs = Pacs {
+                unsupported_keys: &[(Level::Study, KEY)],
+                hides_unsupported_keys,
+                ..find_with_status(set.images.clone(), tamper, status)
+            };
+            let (differences, accepted) = findings(&pacs, &[query(&set, QUERY)], &set.images);
+            let said = Vec::from_iter(differences.iter().map(ToString::to_string));
+            let is_hidden = |it: &&pacs::Accepted| it.kind == AcceptedKind::HiddenUnsupportedKey;
+            let hidden = Vec::from_iter(accepted.iter().filter(is_hidden));
+            // Only that of a PACS that never says so.
+            if hides_unsupported_keys && expected == Some(5) {
+                assert!(said.is_empty(), "{case:?}: {said:?}");
+                assert_eq!(hidden.len(), 1, "{case:?}");
+                assert_eq!((hidden[0].level, hidden[0].tag), (Some(Level::Study), None));
+                continue;
+            }
+            let expected = expected.map(|answers| {
+                format!(
+                    "finding {QUERY}: {answers} of 5 answers have status 0xFF00 instead of \
+                     0xFF01, though the PACS doesn't support every key"
+                )
+            });
+            assert_eq!(said, Vec::from_iter(expected), "{case:?}");
+            assert!(hidden.is_empty(), "{case:?}");
+        }
+    }
+
+    // A key that should have been there is wrong by itself, whatever the status.
+    let (said, set) = tampered(QUERY, |answers| {
+        answers[0].remove_element(KEY);
+    });
+    let study = &studies(&set)[0];
+    let missing = format!("finding {QUERY}: {study}: ModalitiesInStudy is missing");
+    assert_eq!(said, [missing]);
 }
 
 #[test]

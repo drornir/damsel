@@ -305,6 +305,8 @@ pub enum ProblemKind {
     QueryFailed,
     /// A query ended with a failure status.
     FailureStatus,
+    /// Answers didn't say that the PACS doesn't support every key of the query.
+    HiddenUnsupportedKey,
     Missing,
     /// Nobody asked for it.
     Extra,
@@ -516,6 +518,11 @@ impl Problem {
             P::Status { status } => Self {
                 kind: ProblemKind::FailureStatus,
                 status: Some(hex(*status)),
+                ..empty
+            },
+            P::HiddenUnsupportedKey { .. } => Self {
+                kind: ProblemKind::HiddenUnsupportedKey,
+                status: Some(hex(0xFF00)),
                 ..empty
             },
             P::Missing { object: it } => Self {
