@@ -23,6 +23,7 @@ mod private;
 mod queries;
 mod real_images;
 mod receive;
+mod report;
 mod results;
 mod retrieve;
 mod scan;
@@ -32,11 +33,14 @@ mod store;
 mod tests;
 
 use std::{
+    ffi::OsString,
     path::{Path, PathBuf},
     time::Duration,
 };
 
-use clap::{Parser, Subcommand};
+use clap::{
+    CommandFactory, FromArgMatches, Parser, Subcommand, error::ErrorKind, parser::ValueSource,
+};
 use jiff::Timestamp;
 use uuid::Uuid;
 
@@ -55,15 +59,23 @@ use setup::Setup;
 /// send more data.
 const TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
 
+/// What no check looks at, for the reports. What a check leaves out is in its own module.
+const NOT_TESTED: &[&str] = &[
+    "Anything but C-STORE, C-FIND and C-MOVE: no C-GET, storage commitment, worklists, DICOMweb \
+     or web pages.",
+    "Encrypted connections, and who may connect.",
+    "Deleting or correcting what the PACS has.",
+];
+
 /// Check a running PACS from the outside.
 ///
 /// Every run adds fake patients to the PACS, and doesn't remove them. The known set is a
 /// few of them, with public real images that are downloaded on the first run.
 #[derive(Debug, Parser)]
 struct Args {
-    /// Which PACS to check
+    /// Which PACS to check. Every check needs it
     #[arg(long)]
-    pacs: PacsName,
+    pacs: Option<PacsName>,
 
     /// Where the PACS takes DICOM connections, as host:port, if not where e2e/pacs
     /// puts it
@@ -109,7 +121,8 @@ enum Command {
     Crash {
         /// How many times to kill the PACS. Every run goes through the same moments, so
         /// ask for more rounds to try others
-        #[arg(long, default_value = "20", value_parser = clap::value_parser!(u16).range(1..))]
+        #[arg(long, default_value_t = crash::ROUNDS,
+              value_parser = clap::value_parser!(u16).range(1..))]
         rounds: u16,
 
         /// Shell command that ends the PACS at once, such as `pkill -9 damsel`. By default,
@@ -137,6 +150,10 @@ enum Command {
         #[arg(long, default_value = "20", value_parser = clap::value_parser!(u16).range(1..))]
         images: u16,
     },
+    /// Sum up the results that checks have saved, without running anything
+    ///
+    /// It succeeds whenever it can read the files, also if the PACS failed.
+    Report(report::Args),
 }
 
 /// The checks that store the known set.
@@ -152,12 +169,46 @@ enum Check {
 
 #[snafu::report]
 fn main() -> Result<(), Error> {
-    execute(Args::parse(), &|line| println!("{line}"))
+    let args = parse(std::env::args_os()).unwrap_or_else(|error| error.exit());
+    execute(args, &|line| println!("{line}"))
+}
+
+/// Checks what clap can't: that a check has a PACS, and that a report, which only reads
+/// files, has nothing that is for a check.
+fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, clap::Error> {
+    let mut command = Args::command();
+    let matches = command.try_get_matches_from_mut(args)?;
+    let args = Args::from_arg_matches(&matches)?;
+    let is_given =
+        |id: &&clap::Id| matches.value_source(id.as_str()) == Some(ValueSource::CommandLine);
+    let options = command.get_arguments().map(clap::Arg::get_id);
+    let given = options
+        .filter(|id| !["help", "version"].contains(&id.as_str()))
+        .find(is_given);
+    let is_report = matches!(args.command, Command::Report(_));
+    let (kind, message) = match given {
+        Some(id) if is_report => (
+            ErrorKind::ArgumentConflict,
+            format!(
+                "--{} is for a check, not for a report",
+                id.as_str().replace('_', "-")
+            ),
+        ),
+        _ if !is_report && args.pacs.is_none() => (
+            ErrorKind::MissingRequiredArgument,
+            "a check needs to know which PACS to check: --pacs <PACS>".to_owned(),
+        ),
+        _ => return Ok(args),
+    };
+    Err(command.error(kind, message))
 }
 
 /// `say` gets every line of the output.
 fn execute(args: Args, say: &dyn Fn(String)) -> Result<(), Error> {
-    let mut pacs = Pacs::profile(args.pacs);
+    if let Command::Report(args) = &args.command {
+        return report::run(args, say);
+    }
+    let mut pacs = Pacs::profile(args.pacs.expect("`parse` asks for it"));
     pacs.addr = args.addr.clone().unwrap_or(pacs.addr);
     pacs.called_ae = args.called_ae.clone().unwrap_or(pacs.called_ae);
     pacs.calling_ae = args.calling_ae.clone().unwrap_or(pacs.calling_ae);
@@ -242,6 +293,7 @@ fn settings(args: &Args, private: &Private) -> Settings {
             images_per_scanner: *images,
             listen,
         },
+        Command::Report(_) => unreachable!("not a check"),
     }
 }
 
@@ -296,6 +348,7 @@ fn perform(pacs: &Pacs, args: Args, output: &mut Output) -> Result<(), Error> {
             let numbers: Vec<_> = scanners.into_iter().map(usize::from).collect();
             load::run(pacs, &listen()?, &numbers, images.into(), output)
         }
+        Command::Report(_) => unreachable!("not a check"),
     }
 }
 

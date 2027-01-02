@@ -24,6 +24,18 @@ use crate::{
     store::store_one,
 };
 
+/// How many crashes there are, unless told otherwise. Each comes at another moment, so fewer
+/// of them show less.
+pub const ROUNDS: u16 = 20;
+
+/// For the reports.
+pub const NOT_TESTED: &[&str] = &[
+    "A power cut. The crash check ends the process, not the machine, so it doesn't show whether \
+     a confirmed image had reached the disk.",
+    "Several scanners that send during a crash. There is only one.",
+    "A crash while the PACS sends images or answers a search.",
+];
+
 /// How long the PACS may take to accept associations again after the start command is
 /// done.
 const STARTUP: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 180 });

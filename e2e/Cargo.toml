@@ -33,6 +33,8 @@ dicom-object = "0.10.1"
 dicom-transfer-syntax-registry = { version = "0.10.1", default-features = false }
 dicom-ul = "0.10.1"
 jiff = { version = "1", default-features = false, features = ["std", "serde"] }
+# The HTML report. It escapes every value, and the compiler checks the markup.
+maud = "0.28"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = "0.11"

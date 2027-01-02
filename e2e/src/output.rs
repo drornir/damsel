@@ -188,7 +188,7 @@ impl<'a> Output<'a> {
 }
 
 /// The message without what is different each time.
-fn kind(message: &str) -> String {
+pub fn kind(message: &str) -> String {
     let unquoted = Vec::from_iter(message.split('"').step_by(2)).join("\"");
     let words = unquoted.split(' ').map(|word| match word.contains("0x") {
         true => word.to_owned(), // a status

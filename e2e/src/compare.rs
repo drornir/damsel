@@ -300,14 +300,23 @@ impl fmt::Display for Difference {
     }
 }
 
+/// Whether a value had non-ASCII characters, and none of them came back.
+pub fn is_garbled(expected: &str, got: &str) -> bool {
+    let mut special = expected.chars().filter(|char| !char.is_ascii()).peekable();
+    special.peek().is_some() && !special.any(|char| got.contains(char))
+}
+
+/// What a message says about such a value, if it can't say the value itself.
+pub const GARBLED: &str = "is garbled: none of its";
+
 /// Says how a value is wrong without giving it away.
 fn describe(expected: &str, got: &str, f: &mut fmt::Formatter) -> fmt::Result {
-    let special = || expected.chars().filter(|char| !char.is_ascii());
-    if special().next().is_some() && !special().any(|char| got.contains(char)) {
+    if is_garbled(expected, got) {
+        let special = expected.chars().filter(|char| !char.is_ascii());
         return write!(
             f,
-            "is garbled: none of its {} non-ASCII characters came back",
-            special().count()
+            "{GARBLED} {} non-ASCII characters came back",
+            special.count()
         );
     }
     let same = expected

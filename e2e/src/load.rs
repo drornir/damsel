@@ -21,6 +21,13 @@ use crate::{
     store::store_one,
 };
 
+/// For the reports.
+pub const NOT_TESTED: &[&str] = &[
+    "Searches, and images going out, during the load. The scanners only send.",
+    "Load that goes on for hours, and images of other sizes or kinds. All of them are \
+     uncompressed, and equally large.",
+];
+
 /// What one scanner sent, and what went wrong.
 struct Scanner {
     scan: Scan,

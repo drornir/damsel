@@ -6,6 +6,7 @@ mod crashes;
 mod liar;
 mod loads;
 mod moves;
+mod reports;
 mod saved;
 
 use std::{
