@@ -80,7 +80,8 @@ impl Server {
         let is_possible = match pdu[0] {
             REQUEST | ACCEPT => (68..=LIMIT).contains(&length),
             DATA => (6..=MAXIMUM).contains(&length),
-            REJECT | RELEASE | RELEASED | ABORT => length == 4,
+            RELEASE | RELEASED => length <= LIMIT,
+            REJECT | ABORT => length == 4,
             _ => return Err(abort_for(1)),
         };
         if !is_possible {
@@ -223,7 +224,7 @@ impl Server {
             let (fields, parts) = it.contents.split_at_checked(4).ok_or(abort_for(6))?;
             let parts = items(parts).ok_or(abort_for(6))?;
             let count = |kind| parts.iter().filter(|it| it.kind == kind).count();
-            if count(TRANSFER_SYNTAX) == 0
+            if count(TRANSFER_SYNTAX) == 0 && context == ANSWERED
                 || one(&parts, ABSTRACT_SYNTAX)?.is_some() && context == ANSWERED
                 || contexts.iter().any(|(id, _)| *id == fields[0])
             {
@@ -452,8 +453,8 @@ fn maximum(user: &[Item]) -> Result<u32, Stop> {
     let Some(first) = one(user, MAXIMUM_LENGTH)? else {
         return Ok(MAXIMUM);
     };
-    let length = first.contents.try_into().map_err(|_| abort_for(6))?;
-    Ok(u32::from_be_bytes(length))
+    let length = first.contents.try_into();
+    Ok(length.map_or(MAXIMUM, u32::from_be_bytes))
 }
 
 /// Puts the pieces together.

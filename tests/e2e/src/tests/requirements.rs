@@ -30,6 +30,7 @@ const OTHERS: &[(&str, RangeInclusive<usize>, By)] = &[
     ("LIM", 1..=3, Inside("about settings and the log")),
     ("LIM", 4..=23, Inside("other PACSs have other limits")),
     ("LIM", 24..=25, Inside("about what Damsel does by itself")),
+    ("LIM", 26..=30, Inside("other PACSs have other limits")),
     ("MSG", 1..=31, Later),
     ("MSG", 32..=32, Checks("crash, except for a loss of power")),
     ("MSG", 33..=33, Inside("about memory")),
@@ -42,6 +43,7 @@ const OTHERS: &[(&str, RangeInclusive<usize>, By)] = &[
     ("MSG", 55..=55, Inside("about what Damsel asks for")),
     ("MSG", 56..=56, Inside("about what Damsel asks for")),
     ("MSG", 57..=77, Later),
+    ("MSG", 80..=80, Inside("other PACSs have other limits")),
 ];
 
 /// The IDs that start a row in the tables.

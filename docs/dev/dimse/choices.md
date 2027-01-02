@@ -19,21 +19,23 @@ Part of the [DICOM network protocol](index.md).
 ## Limits
 
 Without them, one broken or hostile system can use up the memory or connections of all
-others. All are proposed.
+others. All are proposed, except for DIMSE-LIM-012, which is decided.
 
 | ID | Requirement | Default | Over it | Why this number |
 | --- | --- | --- | --- | --- |
-| DIMSE-LIM-004 | The number of open associations must be limited. | 256 | reject with 2, 3, 2 | Far more than a hospital's scanners need at once. Memory stays under about 400 MB, if each uses all it may |
-| DIMSE-LIM-005 | The number of open associations with the same calling AE title must be limited. | 32 | reject with 2, 3, 2 | One system can't lock out the others |
+| DIMSE-LIM-004 | The number of open associations must be limited. | 256 | reject with 2, 3, 2 | Far more than a hospital's scanners need at once. Memory stays under about 420 MB, if each uses all it may |
+| DIMSE-LIM-005 | The number of open associations with the same calling AE title from the same address must be limited. | 32 | reject with 2, 3, 2 | One system can't lock out the others, not even by using the AE title of another |
 | DIMSE-LIM-006 | The number of TCP connections must be limited too, as some have no association: they wait for their request or rejection. | 512 | close at once | Twice the associations, so that the ones over the limit still get a proper rejection |
+| DIMSE-LIM-026 | Of those, the ones from the same address that have sent no whole request yet must be limited too. | 32 | close at once | A request takes milliseconds, so nobody needs many. Otherwise one system could take all 512 without even saying who it is |
 | DIMSE-LIM-007 | The maximum length that Damsel announces must be limited. | 131,072 | invalid PDU | The most that DCMTK's tools take too. Longer ones hardly save anything |
 | DIMSE-LIM-008 | The length of the P-DATA-TFs that Damsel sends must be limited, even if the other side takes more. | 131,072 |  | The same |
-| DIMSE-LIM-009 | A-ASSOCIATE-RQ and -AC must be limited. | 1 MiB | invalid PDU | 128 contexts with 40 transfer syntaxes each need about 350 KB |
+| DIMSE-LIM-009 | All PDUs except P-DATA-TF must be limited. | 1 MiB | invalid PDU | An A-ASSOCIATE-RQ for 128 contexts with 40 transfer syntaxes each needs about 350 KB |
 | DIMSE-LIM-010 | Command sets must be limited. | 64 KiB | abort, source 0 | They normally take 100 to 200 bytes |
-| DIMSE-LIM-011 | The identifier of a C-FIND or C-MOVE must be limited. | 1 MiB | C000 | Room for a list of 16,000 UIDs |
-| DIMSE-LIM-012 | The dataset of a C-STORE must be limited. | 64 GiB | A700 | No image comes near, but a sender that never stops shouldn't fill the disk |
+| DIMSE-LIM-011 | The identifier of a C-FIND or C-MOVE must be limited, and so must a dataset that Damsel only throws away (DIMSE-MSG-012, DIMSE-MSG-024). | 1 MiB | DIMSE-LIM-028, with C000 for an identifier | Room for a list of 16,000 UIDs |
+| DIMSE-LIM-012 | The dataset of a C-STORE must be limited. | 64 GiB | DIMSE-LIM-028, with A700 | No image comes near, but a sender that never stops shouldn't fill the disk |
 | DIMSE-LIM-013 | The nesting of sequences must be limited, and reading them must not use the call stack. | 64 | C000 | Real ones have fewer than 10 |
 | DIMSE-LIM-014 | If a dataset is deflated, its limit must count the bytes after inflating. |  | as above | A few KB can inflate to gigabytes |
+| DIMSE-LIM-029 | What Damsel reads ahead while it is busy with something else must be limited. | 256 KiB | read no more until there is room | Two of the longest P-DATA-TFs. A C-CANCEL or an abort needs far less |
 
 ## Timeouts
 
@@ -50,6 +52,8 @@ All are proposed.
 | DIMSE-LIM-021 | If the other side doesn't take our bytes, each pause must be limited too. | 60 s | abort | The same. A reader that shows results to a person may be slow, but not that slow |
 | DIMSE-LIM-022 | After a C-STORE was sent, waiting for its answer must have a timeout. | 5 min | abort, the image counts as failed | Some compress or check an image first |
 | DIMSE-LIM-023 | While Damsel itself works on a request, a timeout must not end the association. |  |  | A large C-MOVE takes hours. Broken connections are noticed by reading and DIMSE-CON-024 |
+| DIMSE-LIM-027 | TCP keepalive must ask a silent side whether it is still there: after this time, then again at this interval, and give up after this many without an answer. | 60 s, 10 s, 6 | the connection is broken | Noticed within 2 minutes. Most systems only begin to ask after 2 hours |
+| DIMSE-LIM-030 | The pending answers of a C-MOVE must have a shortest and a longest time between them. | 1 s, 10 s | | Often enough to show progress, and for requesters that give up after half a minute |
 
 ## What happens if
 
@@ -57,11 +61,15 @@ All are proposed.
 | ----------------------------------------------------- | ----------------------------------------------- | ------------- |
 | Unknown item in an A-ASSOCIATE                        | skips it                                        | DIMSE-PDU-005 |
 | Item that should come once comes twice                | goes on if both are the same, else aborts       | DIMSE-PDU-038, DIMSE-PDU-040 |
-| Offered context without an abstract syntax            | refuses only that context                       | DIMSE-PDU-041 |
+| Offered context without an abstract or transfer syntax | refuses only that context                       | DIMSE-PDU-041, DIMSE-PDU-042 |
+| Maximum length is missing or has a wrong size         | takes 16,384                                    | DIMSE-PDU-020 |
+| Release of a wrong length                             | takes it                                        | DIMSE-PDU-010 |
 | User information is missing                           | goes on without it                              | DIMSE-PDU-039 |
 | Unknown PDU type                                      | aborts                                          | DIMSE-PDU-009 |
 | Unknown element in a command                          | skips it                                        | DIMSE-MSG-007 |
+| Required element is missing in a command              | goes on if its value can be known, else C000    | DIMSE-MSG-009 |
 | Unknown operation                                     | answers 0211, and the association goes on       | DIMSE-MSG-024 |
+| Unknown or private SOP class                          | stores its images. Can be turned off            | DIMSE-NEG-031 |
 | Wrong called AE title                                 | rejects                                         | DIMSE-NEG-009 |
 | Unknown calling AE title                              | depends on the setting. By default: rejects     | DIMSE-NEG-010 |
 | No offered context fits                               | accepts the association, refuses the contexts   | DIMSE-NEG-016 |
@@ -69,11 +77,13 @@ All are proposed.
 | Dataset lacks elements that its class requires        | stores it                                       | DIMSE-MSG-036 |
 | Dataset can't be read                                 | answers C000, and the association goes on       | DIMSE-MSG-022 |
 | Disk is full                                          | reads the dataset to the end, answers A700      | DIMSE-MSG-022 |
+| Dataset never ends                                    | answers early, aborts 30 seconds later          | DIMSE-LIM-028 |
+| Dataset has elements of group 0002                    | drops them                                      | DIMSE-MSG-042 |
 | A-RELEASE-RQ in the middle of a message               | aborts                                          | DIMSE-CON-017 |
 | Peer vanishes in the middle of an image               | deletes the part it has                         | DIMSE-MSG-034 |
 | Peer vanishes after the image, before the answer      | keeps the image                                 | DIMSE-MSG-040 |
 | Peer vanishes during a search                         | stops the search                                | DIMSE-LIM-024 |
-| Requester of a C-MOVE vanishes                        | sends no further images                         | DIMSE-MSG-073 |
+| Requester of a C-MOVE vanishes                        | sends the rest. Can be turned off               | DIMSE-MSG-073 |
 | Destination of a C-MOVE vanishes                      | tries once more, then counts the rest as failed | DIMSE-MSG-071 |
 | Damsel stops                                          | see DIMSE-LIM-025                               | DIMSE-LIM-025 |
 
@@ -81,6 +91,7 @@ All are proposed.
 | --- | --- | --- |
 | DIMSE-LIM-024 | If the other side of a C-FIND is gone, the search must stop. | Damsel, proposed |
 | DIMSE-LIM-025 | When Damsel stops, it must reject new associations, let open C-STOREs finish and get their answers for up to 30 seconds, and then abort what is left. | Damsel, proposed |
+| DIMSE-LIM-028 | If a dataset goes over its limit, Damsel must delete what it has of it and answer right away, with an Error Comment that names the limit. Then it reads on without keeping anything. If the dataset ends, the association goes on. If it still comes after 30 seconds, which is a setting, Damsel must abort. With a dataset that is only thrown away, the answer is the usual one. | Damsel, decided for C-STORE, else proposed |
 
 ## How real systems behave
 
@@ -95,7 +106,10 @@ does with every forbidden PDU is in
 | dcm4chee | Now and then counts an image both as completed and as remaining in a pending C-MOVE answer |
 | dcm4chee | Splits messages into pieces of odd length, and takes a P-DATA-TF over its own maximum length |
 | Orthanc | Ends a C-MOVE that matches nothing with a failure. dcm4chee and `dcmqrscp` say success |
+| Orthanc, `dcmqrscp` | Accept Explicit VR Big Endian, even where Implicit VR Little Endian is offered too. dcm4chee refuses it |
+| All three | Refuse SOP classes that they don't know, as they are set up here |
 | `dcmqrscp` | Answers a search with unsupported optional keys with FF00, where FF01 is due |
+| `dcmqrscp` | Stops a C-MOVE after the image on its way if the requester is gone. The [standard](https://dicom.nema.org/medical/dicom/current/output/chtml/part04/sect_C.4.2.3.html) leaves it open |
 | `dcmqrscp` | Takes 16 associations at once by default |
 | `dcmqrscp` | Closes the connection right after an A-ASSOCIATE-RJ, instead of waiting for the other side |
 | DCMTK | Aborts when it gets a piece of odd length |
