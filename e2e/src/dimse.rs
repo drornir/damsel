@@ -13,7 +13,8 @@ use dicom_dictionary_std::{tags, uids};
 use dicom_encoding::TransferSyntax;
 use dicom_object::InMemDicomObject;
 use dicom_ul::{
-    ClientAssociation, ClientAssociationOptions, Pdu, association,
+    ClientAssociation, ClientAssociationOptions, Pdu,
+    association::{self, SyncAssociation},
     pdu::{PDataValue, PDataValueType},
 };
 use snafu::{OptionExt, ResultExt, ensure};
@@ -22,22 +23,35 @@ use crate::{
     TIMEOUT,
     charset::{self, IMPLICIT_VR_LITTLE_ENDIAN},
     error::{AbortedSnafu, EncodeSnafu, Error, ProtocolSnafu, ReadReplySnafu, TimeoutSnafu},
+    find::vr,
     pacs::Pacs,
 };
 
-pub struct Association<'a> {
+/// Reads and writes whole commands and datasets on an association that either side
+/// opened.
+pub struct Channel<'a, A> {
     pacs: &'a Pacs,
-    /// If there are several, only how many.
-    sop_class: String,
-    inner: ClientAssociation<TcpStream>,
-    /// Of the last request.
-    message_id: u16,
+    association: A,
     /// Received, but not read yet.
     fragments: VecDeque<PDataValue>,
 }
 
+/// A whole command or dataset.
+pub struct Part {
+    pub presentation_context_id: u8,
+    pub bytes: Vec<u8>,
+}
+
+/// An association that we opened.
+pub struct Association<'a> {
+    channel: Channel<'a, ClientAssociation<TcpStream>>,
+    /// Of the last request.
+    message_id: u16,
+}
+
 pub struct Reply {
     pub status: u16,
+    pub command: Command,
     pub dataset: Option<InMemDicomObject>,
 }
 
@@ -58,12 +72,6 @@ pub fn associate_for<T>(
     contexts: &[(&str, &str)],
     talk: impl FnOnce(&mut Association) -> Result<T, Error>,
 ) -> Result<T, Error> {
-    let mut sop_classes: Vec<_> = contexts.iter().map(|&(sop_class, _)| sop_class).collect();
-    sop_classes.dedup();
-    let sop_class = &match sop_classes[..] {
-        [sop_class] => sop_class.to_owned(),
-        _ => format!("{} SOP classes", sop_classes.len()),
-    };
     let options = ClientAssociationOptions::new()
         .calling_ae_title(&pacs.calling_ae)
         .called_ae_title(&pacs.called_ae);
@@ -76,25 +84,28 @@ pub fn associate_for<T>(
         .read_timeout(TIMEOUT)
         .write_timeout(TIMEOUT)
         .establish(&pacs.addr)
-        .map_err(|source| association_error(pacs, sop_class, "opening the association", source))?;
+        .map_err(|source| {
+            let mut sop_classes: Vec<_> = contexts.iter().map(|&(class, _)| class).collect();
+            sop_classes.dedup();
+            match sop_classes[..] {
+                [sop_class] => opening_error(pacs, sop_class, source),
+                _ => opening_error(pacs, &format!("{} SOP classes", sop_classes.len()), source),
+            }
+        })?;
     let mut association = Association {
-        pacs,
-        sop_class: sop_class.clone(),
-        inner,
+        channel: Channel::new(pacs, inner),
         message_id: 0,
-        fragments: VecDeque::new(),
     };
     match talk(&mut association) {
         Ok(result) => {
-            association.inner.release().map_err(|source| {
-                association_error(pacs, sop_class, "releasing the association", source)
-            })?;
+            let released = association.channel.association.release();
+            released
+                .map_err(|source| association_error(pacs, "releasing the association", source))?;
             Ok(result)
         }
         Err(error) => {
-            // The association is in an unknown state, so it can't be released. The
-            // first error is the one that matters.
-            let _ = association.inner.abort();
+            // The association is in an unknown state, so it can't be released.
+            association.channel.abort();
             Err(error)
         }
     }
@@ -107,7 +118,7 @@ impl Association<'_> {
     }
 
     fn context_id(&self, sop_class: &str, transfer_syntax: &str) -> Option<u8> {
-        let mut contexts = self.inner.presentation_contexts().iter();
+        let mut contexts = self.channel.association.presentation_contexts().iter();
         contexts
             .find(|context| {
                 context.abstract_syntax == sop_class && context.transfer_syntax == transfer_syntax
@@ -115,29 +126,10 @@ impl Association<'_> {
             .map(|context| context.id)
     }
 
-    /// Sends a request on an association for a single SOP class. `command` holds what
-    /// is specific to this kind of request.
+    /// Sends a request for one of the SOP classes of the association, with a dataset in
+    /// one of its transfer syntaxes. `command` holds what is specific to this kind of
+    /// request.
     pub fn send(
-        &mut self,
-        command_field: u16,
-        command: &[(Tag, &str)],
-        dataset: &InMemDicomObject,
-        doing: &str,
-    ) -> Result<(), Error> {
-        let sop_class = self.sop_class.clone();
-        self.send_as(
-            &sop_class,
-            &IMPLICIT_VR_LITTLE_ENDIAN,
-            command_field,
-            command,
-            dataset,
-            doing,
-        )
-    }
-
-    /// Sends a request for one of the SOP classes and transfer syntaxes of the
-    /// association.
-    pub fn send_as(
         &mut self,
         sop_class: &str,
         transfer_syntax: &TransferSyntax,
@@ -147,101 +139,167 @@ impl Association<'_> {
         doing: &str,
     ) -> Result<(), Error> {
         self.message_id = self.message_id.wrapping_add(1);
-        let number = |tag, value: u16| DataElement::new(tag, VR::US, PrimitiveValue::from(value));
-        let uid = |tag, value: &str| DataElement::new(tag, VR::UI, PrimitiveValue::from(value));
-        let command = InMemDicomObject::command_from_element_iter(
-            [
-                uid(tags::AFFECTED_SOP_CLASS_UID, sop_class),
-                number(tags::COMMAND_FIELD, command_field),
-                number(tags::MESSAGE_ID, self.message_id),
-                number(tags::PRIORITY, 0),              // medium
-                number(tags::COMMAND_DATA_SET_TYPE, 1), // a dataset follows
-            ]
-            .into_iter()
-            .chain(command.iter().map(|&(tag, value)| uid(tag, value))),
-        );
-        let mut data = Vec::new();
-        command
-            .write_dataset_with_ts(&mut data, &IMPLICIT_VR_LITTLE_ENDIAN)
-            .context(EncodeSnafu { doing })?;
+        let text = |tag, value: &str| DataElement::new(tag, vr(tag), PrimitiveValue::from(value));
+        let command = [
+            text(tags::AFFECTED_SOP_CLASS_UID, sop_class),
+            number(tags::COMMAND_FIELD, command_field),
+            number(tags::MESSAGE_ID, self.message_id),
+            number(tags::PRIORITY, 0),              // medium
+            number(tags::COMMAND_DATA_SET_TYPE, 1), // a dataset follows
+        ]
+        .into_iter()
+        .chain(command.iter().map(|&(tag, value)| text(tag, value)));
         let dataset = charset::encode(dataset, transfer_syntax, doing)?;
 
         let presentation_context_id =
             self.context_id(sop_class, transfer_syntax.uid())
                 .context(ProtocolSnafu {
-                    called_ae: &self.pacs.called_ae,
+                    called_ae: &self.channel.pacs.called_ae,
                     doing,
                     problem: "it chose a transfer syntax that it wasn't offered",
                 })?;
-        self.inner
-            .send(&Pdu::PData {
-                data: vec![PDataValue {
-                    presentation_context_id,
-                    value_type: PDataValueType::Command,
-                    is_last: true,
-                    data,
-                }],
-            })
-            .map_err(|source| association_error(self.pacs, &self.sop_class, doing, source))?;
-        let mut writer = self.inner.send_pdata(presentation_context_id);
+        self.channel
+            .send_command(presentation_context_id, command, doing)?;
+        let mut writer = self.channel.association.send_pdata(presentation_context_id);
         writer
             .write_all(&dataset)
             .and_then(|()| writer.finish())
-            .map_err(|source| send_error(self.pacs, doing, source))
+            .map_err(|source| send_error(self.channel.pacs, doing, source))
     }
 
     /// Receives one reply to the last request. Some requests get several.
     pub fn receive(&mut self, doing: &str) -> Result<Reply, Error> {
-        let called_ae = &self.pacs.called_ae;
-        let command = self.receive_part(&PDataValueType::Command, doing)?;
-        let command =
-            InMemDicomObject::read_dataset_with_ts(&command[..], &IMPLICIT_VR_LITTLE_ENDIAN)
-                .context(ReadReplySnafu { called_ae, doing })?;
-        let number = |tag| {
-            command
-                .get(tag)
-                .and_then(|value| value.to_int::<u16>().ok())
+        let pacs = self.channel.pacs;
+        let protocol = |problem| ProtocolSnafu {
+            called_ae: &pacs.called_ae,
+            doing,
+            problem,
         };
-
+        let (_, command) = self
+            .channel
+            .receive_command(doing)?
+            .context(protocol("it released the association instead of replying"))?;
         ensure!(
-            number(tags::MESSAGE_ID_BEING_RESPONDED_TO) == Some(self.message_id),
-            ProtocolSnafu {
-                called_ae,
-                doing,
-                problem: "it replied to another request",
-            }
+            command.number(tags::MESSAGE_ID_BEING_RESPONDED_TO) == Some(self.message_id),
+            protocol("it replied to another request")
         );
-        let Some(status) = number(tags::STATUS) else {
-            return ProtocolSnafu {
-                called_ae,
-                doing,
-                problem: "it replied without a status",
-            }
-            .fail();
+        let status = command
+            .number(tags::STATUS)
+            .context(protocol("it replied without a status"))?;
+        let dataset = if command.has_dataset() {
+            let part = self.channel.receive_dataset(doing)?;
+            let syntax = &IMPLICIT_VR_LITTLE_ENDIAN;
+            Some(charset::decode(&part.bytes, syntax, pacs, doing)?)
+        } else {
+            None
         };
-        let dataset = match number(tags::COMMAND_DATA_SET_TYPE) {
-            None | Some(0x0101) => None,
-            Some(_) => {
-                let bytes = self.receive_part(&PDataValueType::Data, doing)?;
-                Some(charset::decode(&bytes, self.pacs, doing)?)
-            }
-        };
-        Ok(Reply { status, dataset })
+        Ok(Reply {
+            status,
+            command,
+            dataset,
+        })
+    }
+}
+
+pub struct Command(InMemDicomObject);
+
+impl Command {
+    pub fn number(&self, tag: Tag) -> Option<u16> {
+        self.0.get(tag)?.to_int().ok()
     }
 
-    /// Receives a whole command or dataset, which the PACS may have split up.
-    fn receive_part(&mut self, part: &PDataValueType, doing: &str) -> Result<Vec<u8>, Error> {
+    pub fn text(&self, tag: Tag) -> Option<String> {
+        charset::text(&self.0, tag)
+    }
+
+    /// Whether a dataset follows.
+    pub fn has_dataset(&self) -> bool {
+        self.number(tags::COMMAND_DATA_SET_TYPE)
+            .is_some_and(|kind| kind != 0x0101)
+    }
+}
+
+pub fn number(tag: Tag, value: u16) -> DataElement<InMemDicomObject> {
+    DataElement::new(tag, VR::US, PrimitiveValue::from(value))
+}
+
+impl<'a, A: SyncAssociation<TcpStream>> Channel<'a, A> {
+    pub fn new(pacs: &'a Pacs, association: A) -> Self {
+        Self {
+            pacs,
+            association,
+            fragments: VecDeque::new(),
+        }
+    }
+
+    pub fn association(&self) -> &A {
+        &self.association
+    }
+
+    pub fn send_command(
+        &mut self,
+        presentation_context_id: u8,
+        command: impl IntoIterator<Item = DataElement<InMemDicomObject>>,
+        doing: &str,
+    ) -> Result<(), Error> {
+        let mut data = Vec::new();
+        InMemDicomObject::command_from_element_iter(command)
+            .write_dataset_with_ts(&mut data, &IMPLICIT_VR_LITTLE_ENDIAN)
+            .context(EncodeSnafu { doing })?;
+        let command = PDataValue {
+            presentation_context_id,
+            value_type: PDataValueType::Command,
+            is_last: true,
+            data,
+        };
+        self.send(&Pdu::PData {
+            data: vec![command],
+        })
+        .map_err(|source| association_error(self.pacs, doing, source))
+    }
+
+    fn send(&mut self, pdu: &Pdu) -> Result<(), association::Error> {
+        SyncAssociation::send(&mut self.association, pdu)
+    }
+
+    /// Receives a command and the ID of its presentation context, or `None` if the
+    /// PACS asks to release the association.
+    pub fn receive_command(&mut self, doing: &str) -> Result<Option<(u8, Command)>, Error> {
+        let Some(part) = self.receive(&PDataValueType::Command, doing)? else {
+            return Ok(None);
+        };
+        let command =
+            InMemDicomObject::read_dataset_with_ts(&part.bytes[..], &IMPLICIT_VR_LITTLE_ENDIAN)
+                .context(ReadReplySnafu {
+                    called_ae: &self.pacs.called_ae,
+                    doing,
+                })?;
+        Ok(Some((part.presentation_context_id, Command(command))))
+    }
+
+    pub fn receive_dataset(&mut self, doing: &str) -> Result<Part, Error> {
+        self.receive(&PDataValueType::Data, doing)?
+            .context(ProtocolSnafu {
+                called_ae: &self.pacs.called_ae,
+                doing,
+                problem: "it released the association instead of sending a dataset",
+            })
+    }
+
+    /// Receives a whole command or dataset, which the PACS may have split up, or `None`
+    /// if the PACS asks to release the association.
+    fn receive(&mut self, part: &PDataValueType, doing: &str) -> Result<Option<Part>, Error> {
         let Pacs {
             called_ae, addr, ..
         } = self.pacs;
         let mut bytes = Vec::new();
         loop {
             let Some(fragment) = self.fragments.pop_front() else {
-                let pdu = self.inner.receive().map_err(|source| {
-                    association_error(self.pacs, &self.sop_class, doing, source)
-                })?;
+                let pdu = SyncAssociation::receive(&mut self.association)
+                    .map_err(|source| association_error(self.pacs, doing, source))?;
                 match pdu {
                     Pdu::PData { data } => self.fragments.extend(data),
+                    Pdu::ReleaseRQ => return Ok(None),
                     Pdu::AbortRQ { source: reason } => {
                         return AbortedSnafu {
                             called_ae,
@@ -255,7 +313,7 @@ impl Association<'_> {
                         return ProtocolSnafu {
                             called_ae,
                             doing,
-                            problem: "it sent something else than a reply",
+                            problem: "it sent something else than a command or a dataset",
                         }
                         .fail();
                     }
@@ -272,18 +330,56 @@ impl Association<'_> {
             );
             bytes.extend(fragment.data);
             if fragment.is_last {
-                return Ok(bytes);
+                return Ok(Some(Part {
+                    presentation_context_id: fragment.presentation_context_id,
+                    bytes,
+                }));
             }
         }
     }
+
+    /// Agrees to release the association.
+    pub fn accept_release(&mut self, doing: &str) -> Result<(), Error> {
+        self.send(&Pdu::ReleaseRP)
+            .map_err(|source| association_error(self.pacs, doing, source))
+    }
+
+    /// Waits until the PACS closes the connection, which is up to whoever asked for the
+    /// release (DICOM PS3.8, 9.2).
+    pub fn wait_for_close(mut self) {
+        let _ = SyncAssociation::receive(&mut self.association);
+    }
+
+    pub fn abort(self) {
+        // Whatever made us abort is the error that matters.
+        let _ = SyncAssociation::abort(self.association);
+    }
 }
 
-fn association_error(
-    pacs: &Pacs,
-    sop_class: &str,
-    doing: &str,
-    source: association::Error,
-) -> Error {
+fn opening_error(pacs: &Pacs, sop_class: &str, source: association::Error) -> Error {
+    let called_ae = pacs.called_ae.clone();
+    let addr = pacs.addr.clone();
+    match source {
+        association::Error::Connect { .. } | association::Error::ToAddress { .. } => {
+            Error::Connect {
+                called_ae,
+                addr,
+                source,
+            }
+        }
+        association::Error::Rejected { .. }
+        | association::Error::NoAcceptedPresentationContexts { .. } => Error::Rejected {
+            called_ae,
+            addr,
+            calling_ae: pacs.calling_ae.clone(),
+            sop_class: sop_class.to_owned(),
+            source,
+        },
+        source => association_error(pacs, "opening the association", source),
+    }
+}
+
+pub fn association_error(pacs: &Pacs, doing: &str, source: association::Error) -> Error {
     let called_ae = pacs.called_ae.clone();
     let addr = pacs.addr.clone();
     let doing = doing.to_owned();
@@ -308,33 +404,18 @@ fn association_error(
             _ => {}
         }
     }
-    match source {
-        association::Error::Connect { .. } | association::Error::ToAddress { .. } => {
-            Error::Connect {
-                called_ae,
-                addr,
-                source,
-            }
-        }
-        association::Error::Rejected { .. }
-        | association::Error::NoAcceptedPresentationContexts { .. } => Error::Rejected {
-            called_ae,
-            addr,
-            calling_ae: pacs.calling_ae.clone(),
-            sop_class: sop_class.to_owned(),
-            source,
-        },
-        source if is_timeout(&source) => Error::Timeout {
+    if is_timeout(&source) {
+        return Error::Timeout {
             called_ae,
             addr,
             doing,
-        },
-        source => Error::Association {
-            called_ae,
-            addr,
-            doing,
-            source,
-        },
+        };
+    }
+    Error::Association {
+        called_ae,
+        addr,
+        doing,
+        source,
     }
 }
 

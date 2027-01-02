@@ -1,6 +1,8 @@
 //! Runs the checks against fake PACSs, for the failures that a real one won't produce
 //! on demand.
 
+mod moves;
+
 use std::{
     fs,
     net::{TcpListener, TcpStream},
@@ -19,7 +21,8 @@ use dicom_ul::{
 
 use super::*;
 use charset::{HEBREW, IMPLICIT_VR_LITTLE_ENDIAN, JAPANESE, UTF_8, text};
-use compare::{Difference, Problem, check};
+use compare::{Problem, check};
+use dimse::number;
 use find::{Level, Object, Query, matches, objects};
 use known_set::{Image, new_uid};
 
@@ -52,6 +55,7 @@ fn accept(socket: TcpStream) -> Association {
         .with_abstract_syntax(known_set::SOP_CLASS)
         .with_abstract_syntax(uids::PATIENT_ROOT_QUERY_RETRIEVE_INFORMATION_MODEL_FIND)
         .with_abstract_syntax(uids::STUDY_ROOT_QUERY_RETRIEVE_INFORMATION_MODEL_FIND)
+        .with_abstract_syntax(uids::STUDY_ROOT_QUERY_RETRIEVE_INFORMATION_MODEL_MOVE)
         .establish(socket)
         .unwrap()
 }
@@ -62,6 +66,9 @@ fn pacs(addr: String) -> Pacs {
         called_ae: "FAKE".to_owned(),
         unsupported_keys: &[],
         unknown_matches: true,
+        added_attributes: &[],
+        changed_attributes: &[],
+        miscounts_pending: false,
         ..Pacs::profile(PacsName::Dcm4chee)
     }
 }
@@ -78,10 +85,7 @@ fn receive(association: &mut Association) -> Option<(InMemDicomObject, InMemDico
                         PDataValueType::Data => {
                             dataset.extend(fragment.data);
                             if fragment.is_last {
-                                let read = |bytes: &[u8]| {
-                                    charset::decode(bytes, &pacs(String::new()), "testing").unwrap()
-                                };
-                                return Some((read(&command), read(&dataset)));
+                                return Some((decode(&command), decode(&dataset)));
                             }
                         }
                     }
@@ -96,19 +100,39 @@ fn receive(association: &mut Association) -> Option<(InMemDicomObject, InMemDico
     }
 }
 
+fn decode(bytes: &[u8]) -> InMemDicomObject {
+    charset::decode(
+        bytes,
+        &IMPLICIT_VR_LITTLE_ENDIAN,
+        &pacs(String::new()),
+        "testing",
+    )
+    .unwrap()
+}
+
 /// The fragments of a reply to a request.
 fn reply(request: &InMemDicomObject, status: u16, dataset: Option<&[u8]>) -> Vec<PDataValue> {
-    let number = |tag, value: u16| DataElement::new(tag, VR::US, PrimitiveValue::from(value));
+    reply_with(request, status, &[], dataset)
+}
+
+fn reply_with(
+    request: &InMemDicomObject,
+    status: u16,
+    counts: &[(Tag, u16)],
+    dataset: Option<&[u8]>,
+) -> Vec<PDataValue> {
     let has_dataset = if dataset.is_some() { 1 } else { 0x0101 };
     let id = request.get(tags::MESSAGE_ID).unwrap().to_int().unwrap();
     let mut command = Vec::new();
-    InMemDicomObject::command_from_element_iter([
+    let elements = [
         number(tags::MESSAGE_ID_BEING_RESPONDED_TO, id),
         number(tags::COMMAND_DATA_SET_TYPE, has_dataset),
         number(tags::STATUS, status),
-    ])
-    .write_dataset_with_ts(&mut command, &IMPLICIT_VR_LITTLE_ENDIAN)
-    .unwrap();
+    ];
+    let counts = counts.iter().map(|&(tag, count)| number(tag, count));
+    InMemDicomObject::command_from_element_iter(elements.into_iter().chain(counts))
+        .write_dataset_with_ts(&mut command, &IMPLICIT_VR_LITTLE_ENDIAN)
+        .unwrap();
 
     let fragments = |bytes: &[u8], value_type: &PDataValueType| {
         let mut fragments: Vec<_> = bytes
@@ -395,7 +419,7 @@ fn extra_match() {
         extra.put(element(tags::STUDY_INSTANCE_UID, "1.2.3"));
         answers.push(extra);
     });
-    let what = r#"study "1.2.3" should not be in the answer"#;
+    let what = r#"study "1.2.3" should not be there"#;
     assert_eq!(said, [format!("finding {QUERY}: {what}")]);
 }
 
@@ -421,7 +445,7 @@ fn wrong_values() {
         .zip([
             r#"NumberOfStudyRelatedInstances should be "6", but is "5""#,
             "StudyTime came back empty",
-            "StudyID is not in the answer",
+            "StudyID is missing",
         ])
         .map(|(study, what)| format!("finding {QUERY}: {study}: {what}"))
         .collect();
@@ -550,7 +574,7 @@ fn encodes_text_as_the_standard_does() {
             encoded.windows(bytes.len()).any(|window| window == bytes),
             "{encoded:x?}"
         );
-        let decoded = charset::decode(&encoded, &pacs(String::new()), "testing").unwrap();
+        let decoded = decode(&encoded);
         assert_eq!(text(&decoded, tags::PATIENT_NAME).unwrap(), name);
     }
 }

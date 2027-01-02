@@ -18,6 +18,8 @@ mod known_set;
 mod pacs;
 mod queries;
 mod real_images;
+mod receive;
+mod retrieve;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -27,9 +29,11 @@ use std::time::Duration;
 use clap::{Parser, Subcommand};
 use snafu::ensure;
 
+use compare::Difference;
 use error::{DifferencesSnafu, Error};
 use known_set::KnownSet;
 use pacs::{Pacs, PacsName};
+use receive::Receiver;
 
 /// How long to wait for the PACS at each step: to connect, to take more data, and to
 /// send more data.
@@ -62,6 +66,11 @@ struct Args {
     #[arg(long, global = true)]
     no_real_images: bool,
 
+    /// Where we take the images that we ask the PACS to send back, as host:port. The
+    /// PACSs in e2e/pacs send them to port 11190
+    #[arg(long, default_value = "127.0.0.1:11190")]
+    listen: String,
+
     #[command(subcommand)]
     check: Check,
 }
@@ -72,6 +81,8 @@ enum Check {
     Store,
     /// Store the known set, and check that C-FIND returns exactly what was sent
     Find,
+    /// Store the known set, and check that C-MOVE sends back exactly what was sent
+    Move,
 }
 
 #[snafu::report]
@@ -81,6 +92,12 @@ fn main() -> Result<(), Error> {
     pacs.addr = args.addr.unwrap_or(pacs.addr);
     pacs.called_ae = args.called_ae.unwrap_or(pacs.called_ae);
     pacs.calling_ae = args.calling_ae.unwrap_or(pacs.calling_ae);
+
+    // First, so that nothing is stored if the port is taken.
+    let receiver = match args.check {
+        Check::Move => Some(Receiver::listen(&pacs, &args.listen)?),
+        Check::Store | Check::Find => None,
+    };
 
     let mut count = 0_usize;
     let mut wrong = |what: String| {
@@ -122,10 +139,22 @@ fn main() -> Result<(), Error> {
     let queries = match args.check {
         Check::Store => queries::presence(confirmed()),
         Check::Find => queries::all(&set),
+        Check::Move => queries::moves(confirmed()),
     };
-    compare::check(&pacs, &queries, confirmed(), &mut |difference| {
-        wrong(difference.to_string());
-    })?;
+    let mut report = |difference: Difference| wrong(difference.to_string());
+    match &receiver {
+        Some(receiver) => {
+            let decompressed =
+                retrieve::check(&pacs, receiver, &queries, confirmed(), &mut report)?;
+            if decompressed > 0 {
+                println!(
+                    "{}: decompressed {decompressed} images, so their pixels were not compared",
+                    pacs.name
+                );
+            }
+        }
+        None => compare::check(&pacs, &queries, confirmed(), &mut report)?,
+    }
     println!("{}: answered {} queries", pacs.name, queries.len());
     ensure!(
         count == 0,

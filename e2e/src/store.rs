@@ -30,7 +30,7 @@ pub fn store(pacs: &Pacs, images: &mut [Image]) -> Result<(), Error> {
                 continue;
             }
             let doing = format!("storing {image}");
-            association.send_as(
+            association.send(
                 &image.sop_class,
                 image.transfer_syntax,
                 0x0001, // C-STORE-RQ

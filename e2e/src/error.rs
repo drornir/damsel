@@ -1,4 +1,4 @@
-use std::{io, path::PathBuf};
+use std::{io, net::SocketAddr, path::PathBuf};
 
 use dicom_encoding::text::EncodeTextError;
 use dicom_ul::{association, pdu::AbortRQSource};
@@ -73,7 +73,7 @@ pub enum Error {
         source: io::Error,
     },
 
-    #[snafu(display("could not read what {called_ae} replied while {doing}"))]
+    #[snafu(display("could not read what {called_ae} sent while {doing}"))]
     ReadReply {
         called_ae: String,
         doing: String,
@@ -86,6 +86,25 @@ pub enum Error {
         doing: String,
         problem: &'static str,
     },
+
+    #[snafu(display("could not listen on {addr}, where the PACS sends the images we ask for"))]
+    Listen { addr: String, source: io::Error },
+
+    #[snafu(display(
+        "{called_ae} never connected to {calling_ae} at {listening_at}, where we waited \
+         {TIMEOUT:?} for it while {doing}"
+    ))]
+    NeverConnected {
+        called_ae: String,
+        calling_ae: String,
+        listening_at: SocketAddr,
+        doing: String,
+    },
+
+    #[snafu(display(
+        "{called_ae} sent neither an image nor a final reply for {TIMEOUT:?} while {doing}"
+    ))]
+    Stalled { called_ae: String, doing: String },
 
     /// Our limitation, not necessarily the PACS's fault.
     #[snafu(display("the harness can't convert character set {charset:?} for {doing}"))]
