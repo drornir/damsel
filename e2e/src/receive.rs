@@ -58,7 +58,8 @@ pub struct Arrivals {
 /// An image as the PACS sent it.
 pub struct Arrived {
     pub instance_uid: String,
-    transfer_syntax: String,
+    pub sop_class: String,
+    pub transfer_syntax: String,
     bytes: Vec<u8>,
 }
 
@@ -225,6 +226,7 @@ fn receive_image(
     // Before the reply, because the PACS may end the move as soon as it has that.
     shared.arrived(Arrived {
         instance_uid: instance_uid.clone(),
+        sop_class: uid(tags::AFFECTED_SOP_CLASS_UID),
         transfer_syntax,
         bytes: dataset.bytes,
     });

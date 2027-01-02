@@ -210,6 +210,7 @@ fn compare(
         if let Some(index) = expected.iter().position(|it| it.instance_uid == *uid) {
             let sent = expected.remove(index);
             found.insert(uid);
+            problems.extend(wrong_labels(sent, image));
             match image.decode(pacs) {
                 Ok(got) => {
                     let was_compressed = sent.transfer_syntax.is_encapsulated_pixel_data();
@@ -251,6 +252,31 @@ fn compare(
     problems.extend(expected.iter().map(|image| Problem::Missing {
         object: image.to_string(),
     }));
+    problems
+}
+
+/// Checks what the PACS says about an image outside of its dataset.
+fn wrong_labels(sent: &Image, got: &Arrived) -> Vec<Problem> {
+    let wrong = |tag, got: &str, expected: &str| Problem::Value {
+        object: sent.to_string(),
+        tag,
+        got: Some(got.to_owned()),
+        expected: expected.to_owned(),
+    };
+    let mut problems = Vec::new();
+    if got.sop_class != sent.sop_class {
+        let tag = tags::AFFECTED_SOP_CLASS_UID;
+        problems.push(wrong(tag, &got.sop_class, &sent.sop_class));
+    }
+    // Nobody can read pixels that are labelled as another kind of compression.
+    let syntax = sent.transfer_syntax;
+    if syntax.is_encapsulated_pixel_data()
+        && !got.is_uncompressed()
+        && got.transfer_syntax != syntax.uid()
+    {
+        let tag = tags::TRANSFER_SYNTAX_UID;
+        problems.push(wrong(tag, &got.transfer_syntax, syntax.uid()));
+    }
     problems
 }
 
