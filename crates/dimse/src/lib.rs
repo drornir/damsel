@@ -1,1 +1,1 @@
-//! The DIMSE network protocol.
+//! The DIMSE network protocol. Its specification is in `docs/dev/dimse.md`.
