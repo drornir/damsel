@@ -31,4 +31,5 @@ cover several issues. Do what fits the work.
 ## Keep what lasts in the repo
 
 What stays relevant after the implementation goes in `docs/`, or in `docs/dev/` if
-it's for ourselves, in the pull request that makes it true. Drafts can live in Linear until then.
+it's for ourselves, in the pull request that makes it true. Drafts can live in Linear
+until then.

@@ -104,8 +104,7 @@ It changes over time, so read it live rather than relying on memory. The points
 below add to it.
 
 - **Point to docs first.** Coding standards and other shared knowledge live in
-  `docs/dev/`. A skill links to the right page instead of carrying its
-  own copy.
+  `docs/dev/`. A skill links to the right page instead of carrying its own copy.
 - **Keep the top light.** `SKILL.md` holds what every use needs. Material only
   some uses need goes in `references/` in the skill folder, with a one-line
   pointer that says when to read it. The pointer's wording decides whether the
