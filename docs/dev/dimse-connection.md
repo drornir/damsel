@@ -18,6 +18,10 @@ The driver turns what happens on the socket, the timer and in the program into e
 carries out the actions in order. The standard calls the program the "service user",
 and this machine the "service provider".
 
+[`crates/dimse/model`](../../crates/dimse/model/connection.qnt) has the same machine in
+Quint, twice, with a network in between. After a change on this page, change it there too
+and run `mise run model`. See [Models](testing.md#models).
+
 The usual way through it:
 
 - **Requester**: 1, connect, 4, send the RQ, 5, get the AC, **6**, send the release, 7, get
@@ -155,6 +159,7 @@ may crash us.
 | DIMSE-CON-007 | If the program aborts in Sta2 or Sta13, such as when Damsel stops, the connection must be closed as with AA-2. In Sta1 nothing must happen. | Damsel, proposed |
 | DIMSE-CON-008 | A timer that runs out in a state that doesn't use it, and a close in Sta1, must be ignored: they came too late. | Damsel, proposed |
 | DIMSE-CON-009 | All other empty cells, such as a PDU without a connection, must return an error to the driver, because it has a bug. | Damsel, proposed |
+| DIMSE-CON-029 | Once our end is closed, the driver must hand in nothing more from that connection: no PDU that it has already read, and no connection that opens after the program gave up in Sta4. On event 17 the driver must close our end too. | Damsel, proposed |
 
 ## The timer
 
@@ -162,6 +167,7 @@ may crash us.
 | --- | --- | --- |
 | DIMSE-CON-010 | The time of the ARTIM timer must be a setting. The default is in [the limits](dimse-choices.md#limits). | PS3.8 9.1.5 |
 | DIMSE-CON-011 | The ARTIM timer must not be used for other waits, such as for an A-ASSOCIATE-AC or an A-RELEASE-RP. Those get [timeouts](dimse-choices.md#timeouts) of their own, which end in event 15. | PS3.8 9.2.2, 9.1.4 |
+| DIMSE-CON-030 | Sending must not wait until the other side reads. The driver puts the PDU in a queue, and goes on with the next action and event. Otherwise a side that doesn't read keeps the timer of AA-1 from starting, and nothing ends the connection. Only the program waits, before it sends more data. | Damsel, proposed |
 
 ## Release
 
@@ -188,6 +194,14 @@ sequenceDiagram
     R->>A: TCP close
     Note over R,A: both in Sta1
 ```
+
+The acceptor hears "released" in Sta12 already (AR-10), but it isn't over: until it has
+answered, it can still hear of an abort or a broken connection.
+
+**Only the side that gets the last answer knows how it went.** It knows that both sides have
+all data. The side that answered last has all data too, but isn't told whether its answer
+arrived, nor the last data that it sent before. If the other side gave up or the network
+broke just then, one side saw a clean release and the other didn't.
 
 | ID | Requirement | From |
 | --- | --- | --- |
