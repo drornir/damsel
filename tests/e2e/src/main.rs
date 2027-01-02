@@ -88,12 +88,12 @@ struct Args {
     #[arg(long, global = true, value_delimiter = ',')]
     pacs: Vec<PacsName>,
 
-    /// Where the PACS takes DICOM connections, as host:port, if not where tests/e2e/pacs
+    /// Where the PACS takes DICOM connections, as host:port, if not where tests/e2e/other-pacs
     /// puts it
     #[arg(long)]
     addr: Option<String>,
 
-    /// AE title of the PACS, if not as in tests/e2e/pacs
+    /// AE title of the PACS, if not as in tests/e2e/other-pacs
     #[arg(long)]
     called_ae: Option<String>,
 
@@ -125,14 +125,15 @@ struct Options {
     no_real_images: bool,
 
     /// Where we take the images that we ask the PACS to send back, as host:port. The
-    /// PACSs in tests/e2e/pacs send them to port 11190
+    /// PACSs in tests/e2e/other-pacs send them to port 11190
     #[arg(long, default_value = "127.0.0.1:11190")]
     listen: String,
 }
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Start each PACS of tests/e2e/pacs without any data, run every check on it, and delete it
+    /// Start each PACS of tests/e2e/other-pacs without any data, run every check on it, and
+    /// delete it
     ///
     /// Needs Docker. Each PACS is deleted at the end WITH ALL OF ITS IMAGES, also if a check
     /// fails or you press Ctrl-C. Only the Docker Compose projects damsel-dcm4chee,
@@ -169,7 +170,7 @@ enum Single {
         crashes: Crashes,
 
         /// Shell command that ends the PACS at once, such as `pkill -9 damsel`. By default,
-        /// `docker compose kill` with the compose file in tests/e2e/pacs
+        /// `docker compose kill` with the compose file in tests/e2e/other-pacs
         #[arg(long, requires = "start")]
         kill: Option<String>,
 
@@ -270,7 +271,7 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, clap::Error> 
         Command::All(_) => (
             |id| ["addr", "called_ae", "calling_ae"].contains(&id),
             "can't be used with `all`, which deletes the PACSs it checks, so it only takes those \
-             in tests/e2e/pacs",
+             in tests/e2e/other-pacs",
         ),
         Command::Single(_) => (|_| false, ""),
         // It only reads files.
@@ -363,8 +364,8 @@ fn implementation(pacs: &Pacs, private: &Private) -> Option<Implementation> {
     })
 }
 
-/// How the PACS is set up, or `None` if it isn't where `tests/e2e/pacs` puts it, as it can be
-/// anything then.
+/// How the PACS is set up, or `None` if it isn't where `tests/e2e/other-pacs` puts it, as it
+/// can be anything then.
 fn known_setup(pacs: &Pacs, settings: &Settings) -> Option<Setup> {
     let ours = Pacs::profile(pacs.name);
     let has_own_commands = matches!(

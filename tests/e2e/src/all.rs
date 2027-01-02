@@ -1,4 +1,5 @@
-//! Runs every check on every PACS of `tests/e2e/pacs`, and starts and deletes the PACSs for it.
+//! Runs every check on every PACS of `tests/e2e/other-pacs`, and starts and deletes the
+//! PACSs for it.
 
 use std::{
     any::Any,
@@ -52,8 +53,8 @@ pub struct Args {
     #[command(flatten)]
     loads: Loads,
 
-    /// If a PACS of tests/e2e/pacs is there already, running or not, delete it with all of its
-    /// images, instead of stopping here
+    /// If a PACS of tests/e2e/other-pacs is there already, running or not, delete it with
+    /// all of its images, instead of stopping here
     #[arg(long)]
     pub delete_data: bool,
 }

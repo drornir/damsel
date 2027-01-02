@@ -318,7 +318,7 @@ impl<'a> Row<'a> {
             Vec::from_iter(parts).join(", ")
         });
         (
-            version.unwrap_or("Unknown version, not the one of tests/e2e/pacs".to_owned()),
+            version.unwrap_or("Unknown version, not the one of tests/e2e/other-pacs".to_owned()),
             itself
                 .filter(|it| !it.is_empty())
                 .unwrap_or("nothing".to_owned()),

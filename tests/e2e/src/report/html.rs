@@ -672,7 +672,7 @@ fn describe(settings: &Settings) -> String {
         } => {
             let commands = match own_commands {
                 true => "own commands",
-                false => "the commands for tests/e2e/pacs",
+                false => "the commands for tests/e2e/other-pacs",
             };
             format!("crashes: {rounds}, with {commands}, sent to {listen}")
         }

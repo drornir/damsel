@@ -5,7 +5,7 @@ use std::{os::unix::fs::PermissionsExt, path::Path};
 use super::*;
 use control::{Control, Deploy};
 
-const PACSS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/pacs");
+const PACSS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/other-pacs");
 
 struct Docker {
     dir: Dir,
