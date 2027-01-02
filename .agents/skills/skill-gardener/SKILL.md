@@ -21,7 +21,7 @@ call.
   separate skill PR.
 - You had to dig for something a future agent will need again? That is a lesson.
   Add it to the skill that owns the topic, or to `docs/dev/` if
-  people need it too (see `devdocs-gardener`).
+  people need it too (see `docs-dev-gardener`).
 - After using a skill, ask yourself: based on this run, how could it be better?
 - **A small fix is a wrong detail**: a tip, link, command or trick that is false.
   Fix it now. Don't wait for a rewrite that may never happen.

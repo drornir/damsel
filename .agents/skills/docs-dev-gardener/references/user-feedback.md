@@ -1,4 +1,4 @@
-# User feedback on devdocs edits
+# User feedback on docs/dev edits
 
 Lessons users gave when they corrected a page. Add one line per lesson: what to do,
 and why.

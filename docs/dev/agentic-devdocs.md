@@ -9,7 +9,7 @@ Damsel. Agents do most of the upkeep, as part of normal work.
 
 This page is for anyone, person or agent, who writes, reviews or prunes a page. How
 agents tend pages while they work is in the
-[`devdocs-gardener` skill](../../.agents/skills/devdocs-gardener/SKILL.md).
+[`docs-dev-gardener` skill](../../.agents/skills/docs-dev-gardener/SKILL.md).
 
 ## Where it belongs
 

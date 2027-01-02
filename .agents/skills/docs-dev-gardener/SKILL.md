@@ -1,12 +1,12 @@
 ---
-name: devdocs-gardener
+name: docs-dev-gardener
 description: How Damsel keeps `docs/dev/`, the docs we write for ourselves, true and worth reading, by noticing when a page is missing, wrong, stale or bloated and fixing it as part of normal work. Use whenever a change makes a page wrong, a page misled you, a decision was made or a question answered that the code doesn't explain, at the end of a task, or when adding, changing, merging or removing a page.
 metadata:
   author: me@drornir.dev
   kind: preference
 ---
 
-# Devdocs gardener
+# Docs dev gardener
 
 A wrong page is worse than no page: people and agents act on it. Every agent tends
 `docs/dev/` as it works, not only when asked.
