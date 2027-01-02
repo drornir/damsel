@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 
 use super::bytes::{
-    ABORT, ABSTRACT_SYNTAX, ACCEPT, ANSWERED, APPLICATION_CONTEXT, CLASS_UID, COMMAND, HEADER,
-    ITEMS, Item, LAST, MAXIMUM_LENGTH, OFFERED, REJECT, RELEASE, RELEASED, REQUEST,
+    ABORT, ABSTRACT_SYNTAX, ACCEPT, ANSWERED, APPLICATION_CONTEXT, CLASS_UID, COMMAND, DATA,
+    HEADER, ITEMS, Item, LAST, MAXIMUM_LENGTH, OFFERED, REJECT, RELEASE, RELEASED, REQUEST,
     TRANSFER_SYNTAX, USER_INFORMATION, items, number, pdvs,
 };
 
@@ -65,6 +65,13 @@ pub const MERGED: Rule = rule(
 pub const EMPTY: Rule = rule("DIMSE-PDU-032", "sent a piece without data");
 pub const CONTROL_BITS: Rule = rule("DIMSE-PDU-034", "set bits 2 to 7 of a control header");
 
+/// It is the only one that `Inspector` doesn't look for.
+pub const CLOSES: Rule = rule(
+    "DIMSE-CON-001",
+    "didn't close the connection after we answered its release",
+);
+pub const AFTER_RELEASE: Rule = rule("DIMSE-CON-014", "sent data after it asked for a release");
+
 #[cfg(test)]
 pub const RULES: &[Rule] = &[
     LENGTHS,
@@ -84,6 +91,8 @@ pub const RULES: &[Rule] = &[
     MERGED,
     EMPTY,
     CONTROL_BITS,
+    CLOSES,
+    AFTER_RELEASE,
 ];
 
 /// A command, with its dataset if it has one.
@@ -101,6 +110,8 @@ pub struct Inspector {
     pub broken: BTreeSet<Rule>,
     /// What came of the message that isn't complete yet, and whether its command is.
     part: Option<(Message, bool)>,
+    /// Whether it asked for the release.
+    is_leaving: bool,
 }
 
 impl Inspector {
@@ -109,6 +120,7 @@ impl Inspector {
             maximum,
             broken: BTreeSet::new(),
             part: None,
+            is_leaving: false,
         }
     }
 
@@ -122,6 +134,8 @@ impl Inspector {
     pub fn pdu(&mut self, pdu: &[u8], request: &[u8]) {
         let contents = &pdu[HEADER..];
         self.check(pdu[1] == 0, RESERVED);
+        self.check(!(self.is_leaving && pdu[0] == DATA), AFTER_RELEASE);
+        self.is_leaving |= pdu[0] == RELEASE;
         match pdu[0] {
             REQUEST | ACCEPT if pdu.len() < ITEMS => self.check(false, LENGTH),
             REQUEST => {

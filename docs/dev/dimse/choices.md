@@ -114,6 +114,10 @@ does with every forbidden PDU is in
 | `dcmqrscp` | Closes the connection right after an A-ASSOCIATE-RJ, instead of waiting for the other side |
 | DCMTK | Aborts when it gets a piece of odd length |
 | All three | Close the connection or stay silent after an invalid request, where an A-ABORT is due |
+| DCMTK | Answers a release in the middle of a message as if nothing was wrong |
+| DCMTK | After it asked for the release, closes the connection if anything but the answer comes, such as data or a release from the other side |
+| dcm4chee | Closes the connection soon after it answered a release, instead of waiting for the other side |
+| All three | Close it then if anything else comes, where data has to be ignored and a request gets an A-ABORT |
 | DCMTK | Sends `0xFF` in byte 6 of each offered presentation context, which is reserved |
 | DCMTK | The requester of a release closes the connection, as in the [table](../../../tests/tla/dimse/state_machine.qnt) |
 | Docker Desktop | Drops some later connections to a container if the side that answers the release closes first |

@@ -9,6 +9,7 @@ use super::{
         MAXIMUM_LENGTH, OFFERED, RELEASE, REQUEST, TRANSFER_SYNTAX, USER_INFORMATION, VERSION_NAME,
         command, item, item_with, pdu, pdu_with, pdv,
     },
+    order,
 };
 use crate::pacs::Pacs;
 
@@ -29,6 +30,7 @@ pub const OUR_MAXIMUM: u32 = 16_384;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ending {
     /// The PACS did what we asked for, and then released the association.
+    /// If we sent more after that, it waited for us to close the connection.
     Works,
     /// Result, source and reason.
     Rejected(u8, u8, u8),
@@ -65,7 +67,7 @@ impl fmt::Display for Ending {
             Self::NoContexts => write!(f, "accepted without contexts"),
             Self::Closed => write!(f, "closed without a word"),
             Self::Silent => write!(f, "no answer"),
-            Self::Released => write!(f, "released as if nothing was wrong"),
+            Self::Released => write!(f, "released without an answer"),
             Self::Failed(status) => write!(f, "failed with status 0x{status:04X}"),
             Self::WrongImage => write!(f, "sent a wrong image"),
             Self::NeverConnected => write!(f, "never connected to us"),
@@ -83,6 +85,8 @@ pub enum Then {
     Send(Vec<u8>),
     /// A C-ECHO in a P-DATA-TF that is 2 bytes longer than the PACS allows.
     TooLong,
+    /// The first ones like `Send`, and the others once the PACS has answered our release.
+    Afterwards(Vec<u8>, Vec<u8>),
 }
 
 pub struct Case {
@@ -823,5 +827,6 @@ pub fn cases(pacs: &Pacs) -> Vec<Case> {
             Aborted(0, 0),
         )
     });
+    cases.extend(order::cases(&normal(), &echo_pdu()));
     cases
 }

@@ -9,6 +9,7 @@ pub mod bytes;
 mod cases;
 mod connection;
 pub mod inspect;
+mod order;
 
 use std::{io, net::TcpStream, thread, time::Duration};
 
@@ -207,7 +208,7 @@ fn talk(connection: &mut Connection, case: &Case) -> Result<Ending, Ending> {
         _ => {}
     }
     match &case.then {
-        Then::Send(bytes) => send(connection, bytes),
+        Then::Send(bytes) | Then::Afterwards(bytes, _) => send(connection, bytes),
         // Without a maximum, nothing is too long.
         Then::TooLong => send(connection, &long_echo(accepted.maximum.saturating_add(2))),
     }
@@ -229,10 +230,28 @@ fn talk(connection: &mut Connection, case: &Case) -> Result<Ending, Ending> {
                     send(connection, &pdu(RELEASE, &[0; 4]));
                 }
             }
-            RELEASED if has_answer => return Ok(Ending::Works),
+            RELEASED if has_answer => {
+                return match &case.then {
+                    Then::Afterwards(_, bytes) => after_release(connection, bytes, case.expected),
+                    _ => Ok(Ending::Works),
+                };
+            }
             RELEASED => return Err(Ending::Released),
             _ => return Err(ending(&pdu_)),
         }
+    }
+}
+
+/// The PACS has to wait for us to close the connection, and ignores most of what comes.
+fn after_release(
+    connection: &mut Connection,
+    bytes: &[u8],
+    expected: Ending,
+) -> Result<Ending, Ending> {
+    connection.send(bytes);
+    match expected {
+        Ending::Works => connection.stays_open().map(|()| expected),
+        _ => connection.read().map(|pdu| ending(&pdu)),
     }
 }
 

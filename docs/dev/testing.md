@@ -39,7 +39,7 @@ one is forgotten:
 
 - **The `protocol` check** sends bytes that the specification allows or forbids, and checks how
   the PACS takes them, and every byte that it sends back. Each case in
-  [cases.rs](../../tests/e2e/src/protocol/cases.rs) names its requirements. `protocols.rs` is its
+  [protocol/](../../tests/e2e/src/protocol) names its requirements. `protocols.rs` is its
   fake PACS.
 - **[requirements.rs](../../tests/e2e/src/tests/requirements.rs)** lists the others, and what
   covers them: another check, a test next to Damsel's code, or nothing yet.

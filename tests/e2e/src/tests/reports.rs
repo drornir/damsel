@@ -1293,11 +1293,11 @@ fn shows_how_each_pacs_took_a_case() {
     };
     let all = [
         of(PacsName::Dcm4chee, "aborted with 2, 6"),
-        of(PacsName::Orthanc, "released as if nothing was wrong"),
+        of(PacsName::Orthanc, "released without an answer"),
     ];
     let (_, page) = views(&all, &[]);
     let row = "<th scope=\"row\">a release of 5 bytes</th><td>aborted with 2, 6</td><td>✓</td>\
-               <td>released as if nothing was wrong</td><td>DIMSE-PDU-010</td>";
+               <td>released without an answer</td><td>DIMSE-PDU-010</td>";
     assert_eq!(page.matches(row).count(), 1);
     let (_, page) = views(&[results_of(all_passed())], &[]);
     assert!(page.contains("No protocol check tried anything."));
