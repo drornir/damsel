@@ -64,6 +64,11 @@ Where a PACS does something else than we expect, `pacs.rs` lists that as an acce
 with the reason. It counts for that PACS only, which is why we test three. Damsel is held to the
 standard, except for [what we do differently](dicom-differences.md).
 
+A PACS may send an image back in another format, such as without compression. Then the harness
+decodes both and compares the pixels. It can't do that for images that were sent in a lossy format,
+as decoders may differ a little there, nor for formats that we have no decoder for, such as JPEG-LS.
+It says how many it didn't compare.
+
 Two more are worth it now and then, such as before a release or after a change to sockets or
 buffers:
 

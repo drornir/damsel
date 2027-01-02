@@ -21,6 +21,7 @@ mod known_set;
 mod load;
 mod output;
 mod pacs;
+mod pixels;
 mod private;
 mod progress;
 mod protocol;
@@ -543,10 +544,11 @@ fn run(
     match receiver {
         Some(receiver) => {
             retrieve::check(pacs, receiver, &queries, confirmed(), &mut report)?;
-            let decompressed = output.decompressed();
-            if decompressed > 0 {
+            let not_compared = output.not_compared();
+            if not_compared > 0 {
                 output.say(&format!(
-                    "decompressed {decompressed} images, so their pixels were not compared"
+                    "could not compare the pixels of {}, which came back in another format",
+                    report::count(not_compared, "image")
                 ));
             }
         }

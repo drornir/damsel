@@ -7,7 +7,7 @@ use dicom_ul::{
 };
 use snafu::Snafu;
 
-use crate::{TIMEOUT, pacs::PacsName};
+use crate::{TIMEOUT, pacs::PacsName, pixels::Undecodable};
 
 /// `doing` is what the harness was doing at the time, such as "storing image 2.25.1".
 #[derive(Debug, Snafu)]
@@ -90,6 +90,9 @@ pub enum Error {
         doing: String,
         source: dicom_object::ReadError,
     },
+
+    #[snafu(display("the pixels can't be decoded"))]
+    DecodePixels { source: Undecodable },
 
     #[snafu(display("{called_ae} broke the protocol while {doing}: {problem}"))]
     Protocol {

@@ -1110,7 +1110,7 @@ fn says_what_was_left_out() {
             images: 3,
         }];
     }
-    checks[2].numbers.decompressed = Some(5);
+    checks[2].numbers.not_compared = Some(5);
     checks[3].numbers.rounds.truncate(8);
     checks.remove(4);
     let said = gaps(checks);
@@ -1120,7 +1120,7 @@ fn says_what_was_left_out() {
             "orthanc",
             "store: No real images, only fake ones.",
             "find, move: 3 images not sent, because the PACS doesn't accept CT in JPEG.",
-            "move: 5 images came back decompressed, so their pixels were not compared.",
+            "move: 5 images came back in another format, with pixels that could not be compared.",
             "crash: Only 8 crashes, each at another moment. By default there are 20.",
             "load: Not run.",
         ]

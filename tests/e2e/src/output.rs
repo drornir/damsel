@@ -37,7 +37,7 @@ pub struct Output<'a> {
     started: (Timestamp, Instant),
     /// Of all images so far.
     pub total: Found,
-    decompressed: BTreeSet<Name>,
+    not_compared: BTreeSet<Name>,
     /// Whether the PACS has replied to an image.
     has_reply: bool,
     /// Without what is counted above.
@@ -57,7 +57,7 @@ impl<'a> Output<'a> {
             stage: None,
             started: (Timestamp::now(), Instant::now()),
             total: Found::default(),
-            decompressed: BTreeSet::new(),
+            not_compared: BTreeSet::new(),
             has_reply: false,
             numbers: Numbers::default(),
             problems: Vec::new(),
@@ -118,8 +118,8 @@ impl<'a> Output<'a> {
             Finding::Answered => self.numbers.queries_answered += 1,
             Finding::Wrong(difference) => self.wrong(vec![difference]),
             Finding::Accepted(accepted) => *self.accepted.entry(accepted).or_default() += 1,
-            Finding::Decompressed(image) => {
-                self.decompressed.insert(image);
+            Finding::NotCompared(image) => {
+                self.not_compared.insert(image);
             }
         }
         self.now();
@@ -159,9 +159,9 @@ impl<'a> Output<'a> {
         self.numbers.not_accepted.push(not_accepted);
     }
 
-    /// The number of different images that came back without their compression.
-    pub fn decompressed(&self) -> usize {
-        self.decompressed.len()
+    /// The number of different images whose pixels could not be compared.
+    pub fn not_compared(&self) -> usize {
+        self.not_compared.len()
     }
 
     /// Fails if anything was wrong.
@@ -197,7 +197,7 @@ impl<'a> Output<'a> {
                 | Settings::Protocol { .. }
         );
         let is_move = matches!(settings, Settings::Move { .. });
-        let decompressed = is_move.then_some(self.decompressed());
+        let not_compared = is_move.then_some(self.not_compared());
         let (started, clock) = self.started;
         let accepted = self.accepted.iter();
         Check {
@@ -206,7 +206,7 @@ impl<'a> Output<'a> {
             outcome,
             numbers: Numbers {
                 confirmed: self.total.confirmed,
-                decompressed,
+                not_compared,
                 lost: (!keeps_no_count).then_some(self.total.lost.len()),
                 changed: (!keeps_no_count).then_some(self.total.changed.len()),
                 ..self.numbers

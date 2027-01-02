@@ -427,9 +427,9 @@ impl Run<'_> {
                 not_accepted.what
             ));
         }
-        if let Some(images @ 1..) = numbers.decompressed {
+        if let Some(images @ 1..) = numbers.not_compared {
             add(format!(
-                "{} came back decompressed, so their pixels were not compared.",
+                "{} came back in another format, with pixels that could not be compared.",
                 count(images, "image")
             ));
         }

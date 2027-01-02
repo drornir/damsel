@@ -6,10 +6,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use dicom_core::value::{DataSetSequence, PixelFragmentSequence};
+use dicom_core::value::DataSetSequence;
 use dicom_ul::ClientAssociationOptions;
 
-use super::*;
+use super::{
+    formats::{Case, color_cases, gray_cases},
+    *,
+};
 
 /// The numbers of images that a fake PACS says are completed, failed and remaining.
 type Counts = (usize, usize, usize);
@@ -98,7 +101,7 @@ fn tampering(tamper: impl Fn(&mut Vec<Image>) + Send + 'static) -> Fake {
 impl Fake {
     fn check(&self, queries: &[Query]) -> (Vec<String>, Result<usize, Error>) {
         let mut said = Vec::new();
-        let mut decompressed = 0;
+        let mut not_compared = 0;
         let mut accepted = self.accepted.borrow_mut();
         accepted.clear();
         let result = retrieve::check(
@@ -108,12 +111,12 @@ impl Fake {
             self.set.images.iter(),
             &mut |finding| match finding {
                 Finding::Wrong(difference) => said.push(difference.to_string()),
-                Finding::Decompressed(_) => decompressed += 1,
+                Finding::NotCompared(_) => not_compared += 1,
                 Finding::Accepted(it) => accepted.push(it),
                 Finding::Asked | Finding::Answered => {}
             },
         );
-        (said, result.map(|()| decompressed))
+        (said, result.map(|()| not_compared))
     }
 
     /// The kinds of accepted differences that came up in the last check, and with which
@@ -304,53 +307,172 @@ fn recorded_change() {
     }
 }
 
-/// A PACS may send a compressed image without compression, but not without some of the
-/// pixels.
-#[test]
-fn decompressed_image() {
-    for (rows, differences) in [(None, 0), (Some(65_u16), 1)] {
-        let mut fake = tampering(move |images| {
-            if let Some(rows) = rows {
-                images[2].dataset.put(number(tags::ROWS, rows));
-            }
-        });
-        let sent = &mut fake.set.images[2];
-        sent.transfer_syntax = TransferSyntaxRegistry.get(uids::JPEG_LOSSLESS).unwrap();
-        if let Some(rows) = rows {
-            sent.dataset.put(number(tags::ROWS, rows));
-        }
-        sent.dataset.put(DataElement::new(
-            tags::PIXEL_DATA,
-            VR::OB,
-            PixelFragmentSequence::new(vec![], vec![vec![1_u8, 2]]),
-        ));
-        let (said, decompressed) = fake.move_series();
-        assert_eq!(said.len(), differences, "{said:?}");
-        assert_eq!(decompressed.unwrap(), 1);
+/// Puts the pixels and what describes them into the image.
+fn put_pixels(image: &mut Image, case: &Case) {
+    image.transfer_syntax = case.format;
+    for element in &case.dataset {
+        image.dataset.put(element.clone());
     }
 }
 
-/// The same compressed pixels, but labelled as another kind of compression, so that they
-/// can't be read.
+/// A PACS may send an image back in another format, as long as the pixels are the same.
 #[test]
-fn mislabelled_compression() {
-    let compress = |image: &mut Image, syntax| {
-        image.transfer_syntax = transfer_syntax(syntax);
-        let pixels = PixelFragmentSequence::new(vec![], vec![vec![1_u8, 2]]);
-        image
-            .dataset
-            .put(DataElement::new(tags::PIXEL_DATA, VR::OB, pixels));
+fn another_format() {
+    let same = |_: &mut Case| {};
+    let wrong_pixel = |case: &mut Case| case.tamper(|pixels| pixels[24] ^= 1);
+    let cut = |case: &mut Case| case.tamper(|pixels| pixels.truncate(66));
+    let relabel = |format| move |case: &mut Case| case.format = transfer_syntax(format);
+    let recolor = |case: &mut Case| {
+        let element = element(tags::PHOTOMETRIC_INTERPRETATION, "MONOCHROME1");
+        case.dataset.put(element);
     };
-    let mut fake = tampering(move |images| compress(&mut images[2], uids::JPEG2000_LOSSLESS));
-    compress(&mut fake.set.images[2], uids::JPEG_LOSSLESS);
+    let [uncompressed, jpeg, rle] = [0, 1, 2];
+    type Tamper<'a> = &'a (dyn Fn(&mut Case) + Sync);
+    let cases: [(usize, usize, Tamper, Option<&str>); 11] = [
+        (jpeg, uncompressed, &same, None),
+        (jpeg, rle, &same, None),
+        (uncompressed, rle, &same, None),
+        (jpeg, jpeg, &relabel(uids::JPEG_LOSSLESS), None),
+        (
+            jpeg,
+            uncompressed,
+            &wrong_pixel,
+            Some("PixelData is wrong from byte 25 on"),
+        ),
+        (
+            rle,
+            uncompressed,
+            &wrong_pixel,
+            Some("PixelData is wrong from byte 25 on"),
+        ),
+        (
+            jpeg,
+            uncompressed,
+            &recolor,
+            Some(r#"PhotometricInterpretation should be "MONOCHROME2", but is "MONOCHROME1""#),
+        ),
+        (
+            jpeg,
+            uncompressed,
+            &cut,
+            Some("can't be read: the pixels can't be decoded"),
+        ),
+        // Nobody can read pixels that are labelled as another kind of compression.
+        (
+            jpeg,
+            jpeg,
+            &relabel(uids::JPEG2000_LOSSLESS),
+            Some(
+                r#"TransferSyntaxUID should be "1.2.840.10008.1.2.4.70", but is "1.2.840.10008.1.2.4.90""#,
+            ),
+        ),
+        // We have no decoder for that one.
+        (
+            jpeg,
+            jpeg,
+            &relabel(uids::JPEGLS_LOSSLESS),
+            Some(
+                r#"TransferSyntaxUID should be "1.2.840.10008.1.2.4.70", but is "1.2.840.10008.1.2.4.80""#,
+            ),
+        ),
+        // That one may lose something.
+        (
+            uncompressed,
+            jpeg,
+            &relabel(uids::JPEG_BASELINE8_BIT),
+            Some(
+                r#"TransferSyntaxUID should be "1.2.840.10008.1.2.1", but is "1.2.840.10008.1.2.4.50""#,
+            ),
+        ),
+    ];
+    for (index, (sent, got, tamper, expected)) in cases.into_iter().enumerate() {
+        let formats = gray_cases();
+        let mut back = formats[got].clone();
+        tamper(&mut back);
+        let mut fake = tampering(move |images| put_pixels(&mut images[2], &back));
+        put_pixels(&mut fake.set.images[2], &formats[sent]);
+        let (said, not_compared) = fake.move_series();
+        assert_eq!(not_compared.unwrap(), 0, "{index}");
+        match (expected, &said[..]) {
+            (None, []) => {}
+            (Some(expected), [said]) if said.contains(expected) => {}
+            _ => panic!("{index}: {said:?}"),
+        }
+    }
+}
+
+/// Lossy formats decode a bit differently everywhere, so of these pixels only the size
+/// counts, and the harness says that it didn't compare them.
+#[test]
+fn lossy_format() {
+    let gray = || (gray_cases(), 1, uids::JPEG_EXTENDED12_BIT);
+    // We have a decoder for this one, but the PACS may have another.
+    let color = || (color_cases(), 4, uids::JPEG2000);
+    for ((formats, index, format), length, differences) in
+        [(gray(), 140, 0), (gray(), 138, 1), (color(), 106, 0)]
+    {
+        let mut back = formats[0].clone();
+        back.tamper(|pixels| {
+            pixels[24] ^= 1;
+            pixels.truncate(length);
+        });
+        let mut fake = tampering(move |images| put_pixels(&mut images[2], &back));
+        let mut lossy = formats[index].clone();
+        lossy.format = transfer_syntax(format);
+        put_pixels(&mut fake.set.images[2], &lossy);
+        let (said, not_compared) = fake.move_series();
+        assert_eq!(said.len(), differences, "{said:?}");
+        assert_eq!(not_compared.unwrap(), 1 - differences);
+    }
+}
+
+/// Compressing an image again may not lose anything more.
+#[test]
+fn lossy_twice() {
+    let mut lossy = gray_cases().remove(1);
+    lossy.format = transfer_syntax(uids::JPEG_EXTENDED12_BIT);
+    let mut back = lossy.clone();
+    back.tamper(|bytes| bytes[60] ^= 1);
+    let mut fake = tampering(move |images| put_pixels(&mut images[2], &back));
+    put_pixels(&mut fake.set.images[2], &lossy);
     let (said, _) = fake.move_series();
-    let what = format!(
-        "image {}: TransferSyntaxUID should be {:?}, but is {:?}",
-        fake.uid(2),
-        uids::JPEG_LOSSLESS,
-        uids::JPEG2000_LOSSLESS
+    assert_eq!(
+        said,
+        [format!("image {}: PixelData is different", fake.uid(2))]
     );
-    assert_eq!(said, [what]);
+}
+
+/// RGB is stored in another way in some formats, and the attributes say so.
+#[test]
+fn another_color_format() {
+    let planar = |it: &mut Case, value| {
+        it.dataset.put(number(tags::PLANAR_CONFIGURATION, value));
+    };
+    let colors = |it: &mut Case, value| {
+        it.dataset
+            .put(element(tags::PHOTOMETRIC_INTERPRETATION, value));
+    };
+    let formats = color_cases();
+    let [mut uncompressed, mut rle, mut jpeg2000] = [0, 3, 4].map(|at| formats[at].clone());
+    planar(&mut uncompressed, 0);
+    planar(&mut rle, 1);
+    colors(&mut uncompressed, "RGB");
+    colors(&mut rle, "RGB");
+    colors(&mut jpeg2000, "YBR_RCT");
+    let mut mislabelled = uncompressed.clone();
+    colors(&mut mislabelled, "YBR_RCT");
+    for (sent, got, differences) in [
+        (&uncompressed, &rle, 0),
+        (&uncompressed, &jpeg2000, 0),
+        (&jpeg2000, &uncompressed, 0),
+        (&rle, &mislabelled, 1),
+    ] {
+        let back = got.clone();
+        let mut fake = tampering(move |images| put_pixels(&mut images[2], &back));
+        put_pixels(&mut fake.set.images[2], sent);
+        let (said, _) = fake.move_series();
+        assert_eq!(said.len(), differences, "{said:?}");
+    }
 }
 
 /// The set has no sequences or compressed pixels, so this doesn't go through a PACS.

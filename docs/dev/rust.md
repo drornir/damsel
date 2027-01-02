@@ -49,6 +49,10 @@ Each library is more code that can panic or have security holes. Agents may add 
 is widely used, maintained and has an [allowed license](license.md). The pull request
 says why it is needed. Ask about anything less known.
 
+Try a library in a debug build too. Rust then stops at some memory errors that a release build
+hides, which is how we found that the JPEG 2000 decoder `openjp2`, C code translated to unsafe
+Rust, has one. `hayro-jpeg2000` has no unsafe code.
+
 What is only used for tests, fuzzing or verification doesn't run in production, so it
 can be less widely used and proven. The license rules stay the same.
 
