@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-use super::{bytes::HEADER, cases::Ending, inspect::Inspector};
+use super::{bytes::HEADER, cases::Ending, ending, inspect::Inspector};
 use crate::{TIMEOUT, dimse::send_at_once};
 
 /// How long to wait before we say that the PACS doesn't answer. Some never do, so this is
@@ -15,6 +15,9 @@ pub const PATIENCE: Duration = match TIMEOUT.as_secs() {
     0..5 => TIMEOUT,
     _ => Duration::from_secs(5),
 };
+
+/// How long the PACS has to leave the connection open. One that closes does it at once.
+const STAYS_OPEN: Duration = Duration::from_millis(if cfg!(test) { 100 } else { 500 });
 
 /// More than any PDU that a PACS may send us.
 const LONGEST: usize = 1 << 20;
@@ -43,6 +46,20 @@ impl Connection {
     /// doesn't count, and what we read next tells how it ended.
     pub fn send(&mut self, bytes: &[u8]) {
         let _ = self.stream.write_all(bytes);
+    }
+
+    /// Checks that the PACS neither says anything for a while nor closes the connection.
+    pub fn stays_open(&mut self) -> Result<(), Ending> {
+        let wait_at_most = |stream: &TcpStream, time| {
+            let result = stream.set_read_timeout(Some(time));
+            result.map_err(|_| Ending::Closed)
+        };
+        wait_at_most(&self.stream, STAYS_OPEN)?;
+        match self.read() {
+            Ok(pdu) => Err(ending(&pdu)),
+            Err(Ending::Silent) => wait_at_most(&self.stream, PATIENCE),
+            Err(ending) => Err(ending),
+        }
     }
 
     /// Reads a whole PDU, or says how the connection ended instead.

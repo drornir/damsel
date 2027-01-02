@@ -30,6 +30,10 @@ enum Fault {
     Picky,
     /// Takes what one read returns for a whole PDU.
     ReadsOnce,
+    /// Goes on after an abort or a rejection, and doesn't answer a release that comes first.
+    Deaf,
+    /// Closes the connection right after it answered a release.
+    Hasty,
     Breaks(Rule),
 }
 
@@ -117,30 +121,60 @@ impl Server {
             stop => stop,
         };
         let request = self.read(stream).map_err(before)?;
-        if request[0] != REQUEST {
-            return Err(Abort(0, 0));
+        match request[0] {
+            REQUEST if request[7] & 1 == 0 => return Err(Reject(1, 2, 2)),
+            REQUEST => {}
+            ABORT => return self.end(stream),
+            _ => return Err(Abort(0, 0)),
         }
         let (open, answer) = self.open(&request).map_err(before)?;
         write(stream, &answer)?;
         let mut messages = Messages::default();
+        let mut has_answered = false;
         loop {
             let received = self.read(stream)?;
             match received[0] {
                 DATA => {
                     for message in messages.take(&received, &open, self.fault)? {
                         self.answer(stream, &message, &open)?;
+                        has_answered = true;
                     }
                 }
+                RELEASE if messages.has_begun => return Err(Abort(0, 0)),
+                RELEASE if self.fault == Fault::Deaf && !has_answered => {}
                 RELEASE => {
                     if self.fault == Fault::Picky && received[1] != 0 {
                         return Err(Gone);
                     }
                     let length = if self.breaks(inspect::LENGTH) { 5 } else { 4 };
-                    return write(stream, &pdu(RELEASED, &vec![0; length]));
+                    write(stream, &pdu(RELEASED, &vec![0; length]))?;
+                    return self.wait_for_close(stream);
                 }
+                ABORT => return self.end(stream),
                 _ => return Err(abort_for(2)),
             }
         }
+    }
+
+    fn wait_for_close(&self, stream: &mut TcpStream) -> Result<(), Stop> {
+        if self.fault == Fault::Hasty {
+            return Ok(());
+        }
+        loop {
+            match self.read(stream)?[0] {
+                ABORT => return self.end(stream),
+                REQUEST => return Err(abort_for(2)),
+                _ => {}
+            }
+        }
+    }
+
+    /// The other side said that it is over.
+    fn end(&self, stream: &mut TcpStream) -> Result<(), Stop> {
+        if self.fault == Fault::Deaf {
+            let _ = std::io::copy(stream, &mut std::io::sink());
+        }
+        Ok(())
     }
 
     /// Our A-ASSOCIATE-AC.
@@ -362,8 +396,10 @@ impl Server {
         ];
         write(stream, &pdu(REQUEST, &contents.concat()))?;
         let answer = self.read(stream)?;
-        if answer[0] != ACCEPT {
-            return Err(abort_for(2));
+        match answer[0] {
+            ACCEPT => {}
+            REJECT | ABORT => return self.end(stream),
+            _ => return Err(abort_for(2)),
         }
         let (user, _) = self.parts(&answer, ANSWERED)?;
         let maximum = maximum(&user)?;
@@ -393,12 +429,32 @@ impl Server {
             contexts: vec![1],
         };
         let mut messages = Messages::default();
-        while messages
-            .take(&self.read(stream)?, &open, self.fault)?
-            .is_empty()
-        {}
+        loop {
+            let received = self.read(stream)?;
+            match received[0] {
+                DATA if messages.take(&received, &open, self.fault)?.is_empty() => {}
+                DATA => break,
+                ABORT => return self.end(stream),
+                _ => return Err(abort_for(2)),
+            }
+        }
         write(stream, &pdu(RELEASE, &[0; 4]))?;
-        self.read(stream).map(drop)
+        if self.breaks(inspect::AFTER_RELEASE) {
+            self.write_data(stream, &pdv(1, COMMAND, &[0; 4]))?;
+        }
+        loop {
+            match self.read(stream)?[0] {
+                DATA => {}
+                RELEASE => write(stream, &pdu(RELEASED, &[0; 4]))?,
+                RELEASED => break,
+                ABORT => return self.end(stream),
+                _ => return Err(abort_for(2)),
+            }
+        }
+        if self.breaks(inspect::CLOSES) {
+            let _ = std::io::copy(stream, &mut std::io::sink());
+        }
+        Ok(())
     }
 }
 
@@ -554,11 +610,32 @@ fn passes_a_pacs_that_keeps_to_the_specification() {
 fn every_case_can_fail() {
     let (failing, cases) = run(Fault::Fails);
     let (careless, _) = run(Fault::Careless);
+    let (deaf, _) = run(Fault::Deaf);
+    let that = |expected: &[&str]| {
+        let cases = cases
+            .iter()
+            .filter(|it| expected.contains(&it.expected.as_str()));
+        BTreeSet::from_iter(cases.map(|it| it.name.clone()))
+    };
     let all = BTreeSet::from_iter(cases.iter().map(|it| it.name.clone()));
-    let works = cases.iter().filter(|it| it.expected == "works");
-    let works = BTreeSet::from_iter(works.map(|it| it.name.clone()));
-    assert_eq!(wrong(&failing), works);
-    assert_eq!(wrong(&careless), &all - &works);
+    let works = that(&["works"]);
+    let just_ends = that(&["closed without a word", "released without an answer"]);
+    // Some others have to do something first, which fails too.
+    assert!(wrong(&failing).is_superset(&works));
+    assert_eq!(wrong(&careless), &(&all - &works) - &just_ends);
+    assert_eq!(wrong(&deaf), just_ends);
+}
+
+#[test]
+fn catches_a_pacs_that_closes_too_early() {
+    let expected = [
+        "nothing after a release",
+        "data after a release",
+        "a second request after a release",
+        "an unknown PDU after a release",
+    ];
+    let expected = BTreeSet::from(expected.map(str::to_owned));
+    assert_eq!(wrong(&run(Fault::Hasty).0), expected);
 }
 
 #[test]
@@ -629,7 +706,7 @@ fn accepts_only_the_known_difference() {
 
 #[test]
 fn catches_every_broken_rule() {
-    for &rule in inspect::RULES {
+    let check = |rule: Rule| {
         let (problems, _) = run(Fault::Breaks(rule));
         let broken = problems
             .iter()
@@ -640,7 +717,12 @@ fn catches_every_broken_rule() {
             broken.iter().any(|it| it.ends_with(&says)),
             "{says}: {broken:?}"
         );
-    }
+    };
+    thread::scope(|scope| {
+        for &rule in inspect::RULES {
+            scope.spawn(move || check(rule));
+        }
+    });
 }
 
 /// The bytes of `docs/dev/dimse/examples.md`, which DCMTK sent.

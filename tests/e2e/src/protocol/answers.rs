@@ -11,13 +11,14 @@ use super::{
     Tried,
     bytes::{
         ABORT, ABSTRACT_SYNTAX, ACCEPT, ANSWERED, APPLICATION_CONTEXT, CLASS_UID, COMMAND, DATA,
-        HEADER, ITEMS, LAST, MAXIMUM_LENGTH, OFFERED, RELEASE, RELEASED, REQUEST, TRANSFER_SYNTAX,
-        USER_INFORMATION, command, item, item_with, items, number, pdu, pdu_with, pdv, value,
+        HEADER, ITEMS, LAST, MAXIMUM_LENGTH, OFFERED, REJECT, RELEASE, RELEASED, REQUEST,
+        TRANSFER_SYNTAX, USER_INFORMATION, command, item, item_with, items, number, pdu, pdu_with,
+        pdv, value,
     },
     cases::{Ending, OUR_CLASS_UID},
     connection::Connection,
     ending,
-    inspect::Message,
+    inspect::{CLOSES, Message},
 };
 use crate::{
     TIMEOUT,
@@ -42,7 +43,15 @@ enum How {
     /// Too short for its fields.
     Short,
     NoUser,
-    UnknownPdu,
+    /// A PDU of this type, with these contents, instead of an answer.
+    Instead(u8, &'static [u8]),
+    Twice,
+    /// An abort, as soon as it sends something.
+    Aborts,
+    /// We ask for the release at the same time as it does.
+    AsksToo,
+    /// A piece of a message after it asked for the release.
+    LatePiece,
 }
 
 pub struct Case {
@@ -73,6 +82,7 @@ pub fn cases() -> Vec<Case> {
                 "DIMSE-PDU-023",
                 "DIMSE-PDU-025",
                 "DIMSE-PDU-028",
+                "DIMSE-CON-023",
             ],
             Ending::Works,
         ),
@@ -134,11 +144,72 @@ pub fn cases() -> Vec<Case> {
             )
         },
         Case {
-            how: How::UnknownPdu,
+            how: How::Instead(8, &[0; 4]),
             ..case(
                 "gets an unknown PDU as the answer",
                 &["DIMSE-PDU-009"],
                 Ending::Aborted(2, 1),
+            )
+        },
+        Case {
+            how: How::Instead(REJECT, &[0, 1, 1, 1]),
+            ..case("gets a rejection", &["DIMSE-CON-001"], Ending::Closed)
+        },
+        Case {
+            how: How::Instead(ABORT, &[0; 4]),
+            ..case(
+                "gets an abort as the answer",
+                &["DIMSE-CON-001"],
+                Ending::Closed,
+            )
+        },
+        Case {
+            how: How::Instead(RELEASE, &[0; 4]),
+            ..case(
+                "gets a release as the answer",
+                &["DIMSE-CON-001"],
+                Ending::Aborted(2, 2),
+            )
+        },
+        Case {
+            // A piece of a command: its length, the context, and the control header.
+            how: How::Instead(DATA, &[0, 0, 0, 6, 1, COMMAND, 0, 0, 0, 0]),
+            ..case(
+                "gets a P-DATA-TF as the answer",
+                &["DIMSE-CON-001"],
+                Ending::Aborted(2, 2),
+            )
+        },
+        Case {
+            how: How::Twice,
+            ..case(
+                "gets the answer twice",
+                &["DIMSE-CON-001"],
+                Ending::Aborted(2, 2),
+            )
+        },
+        Case {
+            how: How::Aborts,
+            ..case(
+                "gets an abort while it sends an image",
+                &["DIMSE-CON-001"],
+                Ending::Closed,
+            )
+        },
+        Case {
+            how: How::AsksToo,
+            ..case(
+                "asks for the release at the same time as we do",
+                &["DIMSE-CON-001", "DIMSE-CON-015"],
+                Ending::Works,
+            )
+        },
+        Case {
+            how: How::LatePiece,
+            ..case(
+                "gets a piece of a message after it asked for the release",
+                &["DIMSE-CON-013"],
+                Ending::Works,
             )
         },
         Case {
@@ -214,19 +285,31 @@ fn talk(connection: &mut Connection, pixels: &[u8], case: &Case) -> Result<Endin
     if request[0] != REQUEST {
         return Err(Ending::Nonsense);
     }
-    connection.send(&answer(&request, case).ok_or(Ending::Nonsense)?);
+    let answer = answer(&request, case).ok_or(Ending::Nonsense)?;
+    let times = if matches!(case.how, How::Twice) { 2 } else { 1 };
+    connection.send(&answer.repeat(times));
+    let needs_release = matches!(case.how, How::AsksToo | How::LatePiece);
     let mut is_stored = false;
+    let mut context = 1;
     loop {
         let received = match connection.read() {
             Ok(received) => received,
             // It may keep the association for the next time.
-            Err(Ending::Silent) if is_stored && !connection.inspector.is_halfway() => {
+            Err(Ending::Silent)
+                if is_stored && !needs_release && !connection.inspector.is_halfway() =>
+            {
                 connection.send(&pdu(ABORT, &[0; 4]));
                 return Ok(Ending::Works);
             }
             Err(ending) => return Err(ending),
         };
         match received[0] {
+            DATA if matches!(case.how, How::Aborts) => {
+                connection.send(&pdu(ABORT, &[0; 4]));
+                // What was on its way can still come.
+                while connection.read()?[0] == DATA {}
+                return Err(Ending::Nonsense);
+            }
             DATA => {
                 for message in connection.inspector.data(&received) {
                     if !message.dataset.ends_with(pixels) {
@@ -234,10 +317,11 @@ fn talk(connection: &mut Connection, pixels: &[u8], case: &Case) -> Result<Endin
                     }
                     connection.send(&confirm(&message, case).ok_or(Ending::Nonsense)?);
                     is_stored = true;
+                    context = message.context;
                 }
             }
             RELEASE => {
-                connection.send(&pdu(RELEASED, &[0; 4]));
+                release(connection, context, case)?;
                 return match is_stored {
                     true => Ok(Ending::Works),
                     false => Err(Ending::Released),
@@ -246,6 +330,32 @@ fn talk(connection: &mut Connection, pixels: &[u8], case: &Case) -> Result<Endin
             _ => return Err(ending(&received)),
         }
     }
+}
+
+/// Answers the PACS's A-RELEASE-RQ. Then it has to close the connection.
+fn release(connection: &mut Connection, context: u8, case: &Case) -> Result<(), Ending> {
+    match case.how {
+        How::AsksToo => {
+            connection.send(&pdu(RELEASE, &[0; 4]));
+            // The requester of the association answers first.
+            let answer = connection.read()?;
+            if answer[0] != RELEASED {
+                return Err(ending(&answer));
+            }
+        }
+        How::LatePiece => {
+            connection.send(&pdu(DATA, &pdv(context, COMMAND, &[0; 4])));
+            connection.stays_open()?;
+        }
+        _ => {}
+    }
+    connection.send(&pdu(RELEASED, &[0; 4]));
+    match connection.read() {
+        Ok(pdu) => return Err(ending(&pdu)),
+        Err(Ending::Silent) => drop(connection.inspector.broken.insert(CLOSES)),
+        Err(_) => {}
+    }
+    Ok(())
 }
 
 /// Our A-ASSOCIATE-AC. It takes every context that offers Implicit VR Little Endian.
@@ -285,8 +395,8 @@ fn answer(request: &[u8], case: &Case) -> Option<Vec<u8>> {
             parts.push(item(0x60, b"abcd"));
         }
         How::NoUser => user.clear(),
-        How::UnknownPdu => return Some(pdu(8, &[0; 4])),
-        How::Right | How::Reserved | How::Short => {}
+        How::Instead(kind, contents) => return Some(pdu(kind, contents)),
+        _ => {}
     }
     if !user.is_empty() {
         parts.push(part(USER_INFORMATION, &user.concat()));
