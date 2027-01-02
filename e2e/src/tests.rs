@@ -1,14 +1,13 @@
-//! Runs the check against fake PACSs, for the failures that a real one won't
-//! produce on demand.
+//! Runs the checks against fake PACSs, for the failures that a real one won't produce
+//! on demand.
 
 use std::{
-    io::{BufRead, BufReader, Write},
     net::{TcpListener, TcpStream},
     thread::{self, JoinHandle},
 };
 
-use dicom_core::{DataElement, PrimitiveValue, VR};
-use dicom_dictionary_std::tags;
+use dicom_core::{DataElement, PrimitiveValue, Tag, VR, header::Header};
+use dicom_dictionary_std::{tags, uids};
 use dicom_object::InMemDicomObject;
 use dicom_transfer_syntax_registry::entries::IMPLICIT_VR_LITTLE_ENDIAN;
 use dicom_ul::{
@@ -17,175 +16,502 @@ use dicom_ul::{
 };
 
 use super::*;
+use charset::{HEBREW, JAPANESE, UTF_8, text};
+use compare::{Difference, Problem, check};
+use find::{Level, Object, Query, matches, objects};
+use known_set::Image;
 
 type Association = ServerAssociation<TcpStream>;
 
-/// Takes one association, and hands it to `behave`.
-fn fake_pacs(behave: impl FnOnce(Association) + Send + 'static) -> (String, JoinHandle<()>) {
+/// Takes associations, one at a time, and hands them to `behave`.
+fn fake_pacs(mut behave: impl FnMut(Association) + Send + 'static) -> Pacs {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap().to_string();
-    let thread = thread::spawn(move || {
-        let (socket, _) = listener.accept().unwrap();
-        let association = ServerAssociationOptions::new()
-            .accept_any()
-            .with_abstract_syntax(image::SOP_CLASS)
-            .establish(socket)
-            .unwrap();
-        behave(association);
+    thread::spawn(move || {
+        for socket in listener.incoming() {
+            behave(accept(socket.unwrap()));
+        }
     });
-    (addr, thread)
+    pacs(addr)
 }
 
-fn receive_image(association: &mut Association) {
+/// Takes a single association. The thread fails if `behave` does.
+fn fake_pacs_once(behave: impl FnOnce(Association) + Send + 'static) -> (Pacs, JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let thread = thread::spawn(move || behave(accept(listener.accept().unwrap().0)));
+    (pacs(addr), thread)
+}
+
+fn accept(socket: TcpStream) -> Association {
+    ServerAssociationOptions::new()
+        .accept_any()
+        .with_abstract_syntax(known_set::SOP_CLASS)
+        .with_abstract_syntax(uids::PATIENT_ROOT_QUERY_RETRIEVE_INFORMATION_MODEL_FIND)
+        .with_abstract_syntax(uids::STUDY_ROOT_QUERY_RETRIEVE_INFORMATION_MODEL_FIND)
+        .establish(socket)
+        .unwrap()
+}
+
+fn pacs(addr: String) -> Pacs {
+    Pacs {
+        addr,
+        called_ae: "FAKE".to_owned(),
+        unsupported_keys: &[],
+        ..Pacs::profile(PacsName::Dcm4chee)
+    }
+}
+
+/// Receives a request and its dataset, or `None` if asked to release the association.
+fn receive(association: &mut Association) -> Option<(InMemDicomObject, InMemDicomObject)> {
+    let (mut command, mut dataset) = (Vec::new(), Vec::new());
     loop {
-        let Pdu::PData { data } = association.receive().unwrap() else {
-            panic!("expected the image");
-        };
-        if data
-            .iter()
-            .any(|value| value.value_type == PDataValueType::Data && value.is_last)
-        {
-            return;
+        match association.receive().unwrap() {
+            Pdu::PData { data } => {
+                for fragment in data {
+                    match fragment.value_type {
+                        PDataValueType::Command => command.extend(fragment.data),
+                        PDataValueType::Data => {
+                            dataset.extend(fragment.data);
+                            if fragment.is_last {
+                                let read = |bytes: &[u8]| {
+                                    charset::decode(bytes, &pacs(String::new()), "testing").unwrap()
+                                };
+                                return Some((read(&command), read(&dataset)));
+                            }
+                        }
+                    }
+                }
+            }
+            Pdu::ReleaseRQ => {
+                association.send(&Pdu::ReleaseRP).unwrap();
+                return None;
+            }
+            pdu => panic!("{pdu:?}"),
         }
     }
 }
 
-/// Takes an image, replies with `status`, and expects to be released.
-fn reply(status: u16) -> impl FnOnce(Association) + Send + 'static {
-    move |mut association| {
-        receive_image(&mut association);
-        let mut data = Vec::new();
-        InMemDicomObject::command_from_element_iter([
-            DataElement::new(
-                tags::COMMAND_FIELD,
-                VR::US,
-                PrimitiveValue::from(0x8001_u16),
-            ),
-            DataElement::new(tags::STATUS, VR::US, PrimitiveValue::from(status)),
-        ])
-        .write_dataset_with_ts(&mut data, &IMPLICIT_VR_LITTLE_ENDIAN.erased())
-        .unwrap();
-        association
-            .send(&Pdu::PData {
-                data: vec![PDataValue {
-                    presentation_context_id: 1,
-                    value_type: PDataValueType::Command,
-                    is_last: true,
-                    data,
-                }],
+/// The fragments of a reply to a request.
+fn reply(request: &InMemDicomObject, status: u16, dataset: Option<&[u8]>) -> Vec<PDataValue> {
+    let number = |tag, value: u16| DataElement::new(tag, VR::US, PrimitiveValue::from(value));
+    let has_dataset = if dataset.is_some() { 1 } else { 0x0101 };
+    let id = request.get(tags::MESSAGE_ID).unwrap().to_int().unwrap();
+    let mut command = Vec::new();
+    InMemDicomObject::command_from_element_iter([
+        number(tags::MESSAGE_ID_BEING_RESPONDED_TO, id),
+        number(tags::COMMAND_DATA_SET_TYPE, has_dataset),
+        number(tags::STATUS, status),
+    ])
+    .write_dataset_with_ts(&mut command, &IMPLICIT_VR_LITTLE_ENDIAN.erased())
+    .unwrap();
+
+    let fragments = |bytes: &[u8], value_type: &PDataValueType| {
+        let mut fragments: Vec<_> = bytes
+            .chunks(50)
+            .map(|data| PDataValue {
+                presentation_context_id: 1,
+                value_type: value_type.clone(),
+                is_last: false,
+                data: data.to_vec(),
             })
-            .unwrap();
-        assert_eq!(association.receive().unwrap(), Pdu::ReleaseRQ);
-        association.send(&Pdu::ReleaseRP).unwrap();
+            .collect();
+        fragments.last_mut().unwrap().is_last = true;
+        fragments
+    };
+    let mut reply = fragments(&command, &PDataValueType::Command);
+    if let Some(dataset) = dataset {
+        reply.extend(fragments(dataset, &PDataValueType::Data));
     }
+    reply
 }
 
-/// Answers one HTTP request with `response`, and returns the base URL.
-fn fake_dicomweb(response: String) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap();
-    thread::spawn(move || {
-        let (mut socket, _) = listener.accept().unwrap();
-        BufReader::new(&socket)
-            .lines()
-            .take_while(|line| !line.as_ref().unwrap().is_empty())
-            .for_each(drop);
-        socket.write_all(response.as_bytes()).unwrap();
-    });
-    format!("http://{addr}")
+fn send(association: &mut Association, data: Vec<PDataValue>) {
+    association.send(&Pdu::PData { data }).unwrap();
 }
 
-fn ok(body: &str) -> String {
-    format!(
-        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
-        body.len()
+/// A PACS that has the images and answers every query as it should, except that
+/// `tamper` changes the answers.
+fn find_with(
+    images: Vec<Image>,
+    tamper: impl Fn(&mut Vec<InMemDicomObject>) + Send + 'static,
+) -> Pacs {
+    fake_pacs(move |mut association| {
+        while let Some((request, identifier)) = receive(&mut association) {
+            let mut answers = answers(&images, &identifier);
+            tamper(&mut answers);
+            for answer in answers {
+                let answer = charset::encode(&answer, "testing").unwrap();
+                let mut split = reply(&request, 0xFF00, Some(&answer));
+                let together = split.split_off(split.len() / 2);
+                for fragment in split {
+                    send(&mut association, vec![fragment]);
+                }
+                send(&mut association, together);
+            }
+            send(&mut association, reply(&request, 0, None));
+        }
+    })
+}
+
+fn answers(images: &[Image], identifier: &InMemDicomObject) -> Vec<InMemDicomObject> {
+    let level = match text(identifier, tags::QUERY_RETRIEVE_LEVEL).as_deref() {
+        Some("PATIENT") => Level::Patient,
+        Some("STUDY") => Level::Study,
+        Some("SERIES") => Level::Series,
+        Some("IMAGE") => Level::Image,
+        level => panic!("{level:?}"),
+    };
+    let keys: Vec<_> = identifier
+        .iter()
+        .map(|element| element.tag())
+        .filter(|&tag| tag != tags::SPECIFIC_CHARACTER_SET)
+        .map(|tag| (tag, text(identifier, tag).unwrap()))
+        .filter(|(_, value)| !value.is_empty())
+        .collect();
+    objects(level, images)
+        .iter()
+        .filter(|object| matches(&keys, object))
+        .map(answer)
+        .collect()
+}
+
+fn answer(object: &Object) -> InMemDicomObject {
+    let attributes = object.attributes.iter();
+    InMemDicomObject::from_element_iter(
+        attributes
+            .map(|(&tag, value)| element(tag, value))
+            .chain([element(tags::SPECIFIC_CHARACTER_SET, UTF_8)]),
     )
 }
 
-fn pacs(addr: String, dicomweb_url: String) -> Pacs {
-    Pacs {
-        addr,
-        called_ae: "FAKE".to_owned(),
-        calling_ae: "TEST".to_owned(),
-        dicomweb_url,
+fn element(tag: Tag, value: &str) -> DataElement<InMemDicomObject> {
+    DataElement::new(tag, find::vr(tag), PrimitiveValue::from(value))
+}
+
+fn confirmed_set() -> KnownSet {
+    let mut set = KnownSet::new();
+    for image in &mut set.images {
+        image.reply = Some(0);
     }
+    set
+}
+
+fn differences(pacs: &Pacs, queries: &[Query], images: &[Image]) -> Vec<Difference> {
+    let mut differences = Vec::new();
+    check(pacs, queries, images.iter(), &mut |difference| {
+        differences.push(difference);
+    })
+    .unwrap();
+    differences
+}
+
+fn query(set: &KnownSet, name: &str) -> Query {
+    let mut queries = queries::all(set).into_iter();
+    queries.find(|query| query.name == name).unwrap()
+}
+
+/// Runs the query called `name` against a PACS that tampers with its answers, and
+/// returns what the harness says about it, along with the set.
+fn tampered(
+    name: &str,
+    tamper: impl Fn(&mut Vec<InMemDicomObject>) + Send + 'static,
+) -> (Vec<String>, KnownSet) {
+    let set = confirmed_set();
+    let pacs = find_with(set.images.clone(), tamper);
+    let differences = differences(&pacs, &[query(&set, name)], &set.images);
+    (differences.iter().map(ToString::to_string).collect(), set)
 }
 
 #[test]
-fn refused_with_a_status() {
-    let (addr, thread) = fake_pacs(reply(0xA700));
-    let error = check_store(&pacs(addr, String::new()), &Image::new()).unwrap_err();
-    assert!(
-        matches!(error, Error::Refused { status: 0xA700, .. }),
-        "{error:?}"
-    );
+fn records_every_reply() {
+    let statuses = [0, 0xB000, 0x0107, 0xA700, 0];
+    let (pacs, thread) = fake_pacs_once(move |mut association| {
+        for status in statuses {
+            let (request, _) = receive(&mut association).unwrap();
+            send(&mut association, reply(&request, status, None));
+        }
+        assert!(receive(&mut association).is_none());
+    });
+    let mut images = KnownSet::new().images;
+    images.truncate(statuses.len());
+    store::store(&pacs, &mut images).unwrap();
+    let replies: Vec<_> = images.iter().map(|image| image.reply).collect();
+    assert_eq!(replies, statuses.map(Some));
+    let confirmed: Vec<_> = images.iter().map(Image::is_confirmed).collect();
+    assert_eq!(confirmed, [true, true, true, false, true]);
     thread.join().unwrap(); // fails unless the association was released
 }
 
-#[test]
-fn replied_success_but_not_there() {
-    for answer in [
-        "HTTP/1.1 204 No Content\r\n\r\n".to_owned(),
-        ok("[]"),
-        ok(r#"[{"00080018":{"vr":"UI","Value":["1.2.3"]}}]"#),
-    ] {
-        let (addr, thread) = fake_pacs(reply(0));
-        let error = check_store(&pacs(addr, fake_dicomweb(answer)), &Image::new()).unwrap_err();
-        assert!(matches!(error, Error::Missing { .. }), "{error:?}");
-        thread.join().unwrap();
-    }
-}
-
-#[test]
-fn stored() {
-    let image = Image::new();
-    let answer = ok(&format!(
-        r#"[{{"00080018":{{"vr":"UI","Value":["{}"]}}}}]"#,
-        image.instance_uid
-    ));
-    let (addr, thread) = fake_pacs(reply(0));
-    check_store(&pacs(addr, fake_dicomweb(answer)), &image).unwrap();
-    thread.join().unwrap();
-}
-
-#[test]
-fn query_failed() {
-    let has_instance = |answer| dicomweb::has_instance(&fake_dicomweb(answer), "1.2.3");
-
-    let error = has_instance("HTTP/1.1 500 Oops\r\n\r\n".to_owned()).unwrap_err();
-    assert!(
-        matches!(error, Error::QueryStatus { status: 500, .. }),
-        "{error:?}"
-    );
-
-    let error = has_instance(ok("<html>")).unwrap_err();
-    assert!(matches!(error, Error::QueryAnswer { .. }), "{error:?}");
+/// Stores images with a PACS that takes one, and does something else with the next.
+fn store_interrupted(interrupt: impl FnOnce(Association) + Send + 'static) -> Error {
+    let (pacs, _) = fake_pacs_once(|mut association| {
+        let (request, _) = receive(&mut association).unwrap();
+        send(&mut association, reply(&request, 0, None));
+        receive(&mut association).unwrap();
+        interrupt(association);
+    });
+    let mut images = KnownSet::new().images;
+    let error = store::store(&pacs, &mut images).unwrap_err();
+    assert_eq!(images[0].reply, Some(0));
+    assert!(images[1..].iter().all(|image| image.reply.is_none()));
+    error
 }
 
 #[test]
 fn aborted() {
-    let (addr, _) = fake_pacs(|mut association| {
-        receive_image(&mut association);
-        association.abort().unwrap();
-    });
-    let error = check_store(&pacs(addr, String::new()), &Image::new()).unwrap_err();
+    let error = store_interrupted(|association| association.abort().unwrap());
     assert!(matches!(error, Error::Aborted { .. }), "{error:?}");
 }
 
 #[test]
 fn disconnected() {
-    let (addr, _) = fake_pacs(|mut association| receive_image(&mut association));
-    let error = check_store(&pacs(addr, String::new()), &Image::new()).unwrap_err();
+    let error = store_interrupted(drop);
     assert!(matches!(error, Error::Association { .. }), "{error:?}");
 }
 
 #[test]
 fn stuck() {
-    let (addr, _) = fake_pacs(|mut association| {
-        receive_image(&mut association);
+    let error = store_interrupted(|mut association| {
         // Say nothing until the other side gives up.
         let _ = association.receive();
     });
-    let error = check_store(&pacs(addr, String::new()), &Image::new()).unwrap_err();
     assert!(matches!(error, Error::Timeout { .. }), "{error:?}");
+}
+
+#[test]
+fn replied_to_another_request() {
+    let error = store_interrupted(|mut association| {
+        let first = DataElement::new(tags::MESSAGE_ID, VR::US, PrimitiveValue::from(1_u16));
+        let first = InMemDicomObject::from_element_iter([first]);
+        send(&mut association, reply(&first, 0, None));
+        let _ = association.receive();
+    });
+    assert!(matches!(error, Error::Protocol { .. }), "{error:?}");
+}
+
+#[test]
+fn queries_have_the_expected_answers() {
+    let set = confirmed_set();
+    let count = |level| objects(level, &set.images).len();
+    assert_eq!(
+        [Level::Patient, Level::Study, Level::Series, Level::Image].map(count),
+        [5, 15, 35, 75]
+    );
+    for (name, count) in [
+        ("all patients of this run", 5),
+        ("patients by an ASCII name", 1),
+        ("patients by the Latin part of a Japanese name", 2),
+        ("patients by a Hebrew name, asking in UTF-8", 2),
+        ("studies by a Japanese name, asking in ISO 2022", 6),
+        ("patients by a name that nobody has", 0),
+        ("studies with StudyDate 20211130", 5),
+        ("studies with StudyDate 20190314-20211130", 10),
+        ("studies with StudyDate 20211201-", 5),
+        ("studies with StudyDate -20211129", 5),
+        ("studies with StudyDate 20220101-20221231", 0),
+        ("studies with ModalitiesInStudy CT", 10),
+        ("studies with ModalitiesInStudy PT", 5),
+        ("studies with ModalitiesInStudy US", 0),
+        ("a study with an unknown UID", 0),
+    ] {
+        let query = query(&set, name);
+        let objects = objects(query.level, &set.images);
+        let found = objects.iter().filter(|object| matches(&query.keys, object));
+        assert_eq!(found.count(), count, "{name}");
+    }
+}
+
+#[test]
+fn right_answers() {
+    let set = confirmed_set();
+    let pacs = find_with(set.images.clone(), |_| {});
+    let differences = differences(&pacs, &queries::all(&set), &set.images);
+    assert!(differences.is_empty(), "{differences:?}");
+}
+
+/// Has five answers, in the order of `studies`.
+const QUERY: &str = "studies with StudyDate 20211130";
+
+fn studies(set: &KnownSet) -> Vec<String> {
+    objects(Level::Study, &set.images)
+        .into_iter()
+        .filter(|study| study.attributes[&tags::STUDY_DATE] == "20211130")
+        .map(|study| study.name)
+        .collect()
+}
+
+#[test]
+fn missing_match() {
+    let (said, set) = tampered(QUERY, |answers| {
+        answers.remove(1);
+    });
+    let study = &studies(&set)[1];
+    assert_eq!(said, [format!("finding {QUERY}: {study} is missing")]);
+}
+
+#[test]
+fn extra_match() {
+    let (said, _) = tampered(QUERY, |answers| {
+        let mut extra = answers[0].clone();
+        extra.put(element(tags::STUDY_INSTANCE_UID, "1.2.3"));
+        answers.push(extra);
+    });
+    let what = r#"study "1.2.3" should not be in the answer"#;
+    assert_eq!(said, [format!("finding {QUERY}: {what}")]);
+}
+
+#[test]
+fn repeated_match() {
+    let (said, set) = tampered(QUERY, |answers| answers.push(answers[0].clone()));
+    let study = &studies(&set)[0];
+    assert_eq!(
+        said,
+        [format!("finding {QUERY}: {study} came more than once")]
+    );
+}
+
+#[test]
+fn wrong_values() {
+    let (said, set) = tampered(QUERY, |answers| {
+        answers[0].put(element(tags::NUMBER_OF_STUDY_RELATED_INSTANCES, "5"));
+        answers[1].put(element(tags::STUDY_TIME, ""));
+        answers[2].remove_element(tags::STUDY_ID);
+    });
+    let expected: Vec<_> = studies(&set)
+        .iter()
+        .zip([
+            r#"NumberOfStudyRelatedInstances should be "6", but is "5""#,
+            "StudyTime came back empty",
+            "StudyID is not in the answer",
+        ])
+        .map(|(study, what)| format!("finding {QUERY}: {study}: {what}"))
+        .collect();
+    assert_eq!(said, expected);
+}
+
+#[test]
+fn garbled_names() {
+    type Tamper = fn(&str) -> String;
+    let cases: [(Tamper, &str); 4] = [
+        // Hebrew letters that were taken for Latin-1.
+        (|_| "áãåé^àáøäí".to_owned(), "is garbled: none of its"),
+        (
+            |name| name.replace(|char: char| !char.is_ascii(), "?"),
+            "is garbled: none of its",
+        ),
+        (|name| name.replace('^', " "), "is wrong from character"),
+        (|name| format!("{name}X"), ", and has length"),
+    ];
+    for (tamper, what) in cases {
+        let (said, _) = tampered(
+            "studies by a Hebrew name, asking in UTF-8",
+            move |answers| {
+                let name = tamper(&text(&answers[0], tags::PATIENT_NAME).unwrap());
+                answers[0].put(element(tags::PATIENT_NAME, &name));
+            },
+        );
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains(": PatientName is "), "{said:?}");
+        assert!(said[0].contains(what), "{said:?}");
+        // No part of the name is given away.
+        assert!(!said[0].contains('^') && said[0].is_ascii(), "{said:?}");
+    }
+}
+
+#[test]
+fn accepts_unsupported_keys_only_from_the_list() {
+    let set = confirmed_set();
+    let images = set.images.clone();
+    // Ignores the key, so it returns all the studies, and leaves out the attribute.
+    let mut pacs = fake_pacs(move |mut association| {
+        while let Some((request, _)) = receive(&mut association) {
+            for study in objects(Level::Study, &images) {
+                let mut answer = answer(&study);
+                answer.remove_element(tags::MODALITIES_IN_STUDY);
+                let answer = charset::encode(&answer, "testing").unwrap();
+                send(&mut association, reply(&request, 0xFF01, Some(&answer)));
+            }
+            send(&mut association, reply(&request, 0, None));
+        }
+    });
+    let queries = [query(&set, "studies with ModalitiesInStudy US")];
+    assert_eq!(differences(&pacs, &queries, &set.images).len(), 15);
+
+    pacs.unsupported_keys = &[(Level::Study, tags::MODALITIES_IN_STUDY)];
+    let differences = differences(&pacs, &queries, &set.images);
+    assert!(differences.is_empty(), "{differences:?}");
+}
+
+#[test]
+fn a_failed_query_does_not_hide_the_others() {
+    let set = confirmed_set();
+    let mut number = 0;
+    let pacs = fake_pacs(move |mut association| {
+        number += 1;
+        let (request, _) = receive(&mut association).unwrap();
+        match number {
+            1 => send(&mut association, reply(&request, 0xA900, None)),
+            2 => return association.abort().unwrap(),
+            _ => {
+                let charset = element(tags::SPECIFIC_CHARACTER_SET, "ISO_IR 9999");
+                let mut answer = Vec::new();
+                InMemDicomObject::from_element_iter([charset])
+                    .write_dataset_with_ts(&mut answer, &IMPLICIT_VR_LITTLE_ENDIAN.erased())
+                    .unwrap();
+                send(&mut association, reply(&request, 0xFF00, Some(&answer)));
+            }
+        }
+        let _ = receive(&mut association);
+    });
+    let differences = differences(&pacs, &queries::presence(&set.images[..3]), &set.images);
+    let problems: Vec<_> = differences.iter().map(|it| &it.problem).collect();
+    assert!(
+        matches!(
+            problems[..],
+            [
+                Problem::Status { status: 0xA900 },
+                Problem::Missing { .. },
+                Problem::Failed {
+                    error: Error::Aborted { .. }
+                },
+                Problem::Failed {
+                    error: Error::Charset { .. }
+                },
+            ]
+        ),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn encodes_text_as_the_standard_does() {
+    // DICOM PS3.5, H.3.1.
+    let yamada =
+        b"Yamada^Tarou=\x1b$B;3ED\x1b(B^\x1b$BB@O:\x1b(B=\x1b$B$d$^$@\x1b(B^\x1b$B$?$m$&\x1b(B";
+    for (charset, name, bytes) in [
+        (
+            JAPANESE,
+            "Yamada^Tarou=山田^太郎=やまだ^たろう",
+            &yamada[..],
+        ),
+        (
+            HEBREW,
+            "שרון^דבורה",
+            b"\xF9\xF8\xE5\xEF^\xE3\xE1\xE5\xF8\xE4",
+        ),
+        (UTF_8, "שרון^דבורה", "שרון^דבורה".as_bytes()),
+    ] {
+        let dataset = InMemDicomObject::from_element_iter([
+            element(tags::SPECIFIC_CHARACTER_SET, charset),
+            element(tags::PATIENT_NAME, name),
+        ]);
+        let encoded = charset::encode(&dataset, "testing").unwrap();
+        assert!(
+            encoded.windows(bytes.len()).any(|window| window == bytes),
+            "{encoded:x?}"
+        );
+        let decoded = charset::decode(&encoded, &pacs(String::new()), "testing").unwrap();
+        assert_eq!(text(&decoded, tags::PATIENT_NAME).unwrap(), name);
+    }
 }
