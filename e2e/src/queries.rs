@@ -148,7 +148,11 @@ pub fn all(set: &KnownSet) -> Vec<Query> {
 
 /// Finds a single object by the unique keys of its level and those above.
 fn one(object: &Object) -> Query {
-    query(object.name.clone(), object.level, unique_keys(object))
+    query(
+        object.name.to_string(),
+        object.name.level,
+        unique_keys(object),
+    )
 }
 
 /// Finds what is in a patient, study or series.
@@ -159,7 +163,7 @@ fn within(parent: &Object, what: &str, level: Level, key: Option<(Tag, String)>)
 }
 
 fn unique_keys(object: &Object) -> Vec<(Tag, String)> {
-    let keys = object.level.unique_keys().iter();
+    let keys = object.name.level.unique_keys().iter();
     keys.map(|&tag| (tag, object.attributes[&tag].clone()))
         .collect()
 }

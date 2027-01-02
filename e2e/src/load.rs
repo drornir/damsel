@@ -9,13 +9,15 @@ use std::{
 };
 
 use crate::{
+    compare::{Difference, Problem},
     dimse::associate,
     error::Error,
     known_set::{SOP_CLASS, is_confirmed},
     output::Output,
     pacs::Pacs,
     receive::Receiver,
-    scan::{self, Found, Scan},
+    results::{Load, Speed, Stage},
+    scan::{self, IMAGE_BYTES, Scan},
     store::store_one,
 };
 
@@ -27,7 +29,7 @@ struct Scanner {
     finished: Instant,
     /// From the start of each confirmed image to its confirmation.
     delays: Vec<Duration>,
-    refused: Vec<String>,
+    refused: Vec<Difference>,
     /// Why it stopped early.
     error: Option<Error>,
 }
@@ -39,66 +41,61 @@ pub fn run(
     receiver: &Receiver,
     numbers: &[usize],
     images: usize,
-    say: impl Fn(String),
+    output: &mut Output,
 ) -> Result<(), Error> {
-    let mut output = Output::new(pacs, &say);
-    let Some(rehearsal) = scan::rehearse(pacs, receiver, &mut output)? else {
+    let Some(rehearsal) = scan::rehearse(pacs, receiver, output)? else {
         return output.finish();
-    };
-    let mut total = Found {
-        confirmed: rehearsal.confirmed(),
-        ..Found::default()
     };
     let mut scans = vec![rehearsal];
     let mut earlier = 0;
     for &number in numbers {
         let scanners = send(pacs, number, images);
-        output.about(&match number {
-            1 => "1 scanner: ".to_owned(),
-            _ => format!("{number} scanners: "),
-        });
-        output.say(&speed(&scanners, number * images));
+        output.stage(Stage::Scanners(number));
+        let mut load = measure(&scanners, images);
+        output.say(&load.to_string());
 
         earlier = scans.len();
         let mut wrong = Vec::new();
-        let mut turned_away = 0;
         for scanner in scanners {
+            output.sent_scan(&scanner.scan);
             wrong.extend(scanner.refused);
             match scanner.error {
                 // A PACS may limit its associations, and the standard has this reply for
                 // it (DICOM PS3.8, 9.3.4). Scanners try again later.
-                Some(error) if error.is_temporary_rejection() => turned_away += 1,
-                Some(error) => wrong.push(snafu::Report::from_error(error).to_string()),
+                Some(error) if error.is_temporary_rejection() => load.turned_away += 1,
+                Some(error) => {
+                    wrong.push(Difference::storing_all(Problem::BrokeOff { error }));
+                }
                 None => {}
             }
             scans.push(scanner.scan);
         }
-        if turned_away > 0 {
+        if load.turned_away > 0 {
             output.say(&format!(
-                "{turned_away} were told to try again later, which a PACS may do"
+                "{} were told to try again later, which a PACS may do",
+                load.turned_away
             ));
         }
         if scans[earlier..].iter().all(|scan| scan.confirmed() == 0) {
-            wrong.push("confirmed nothing".to_owned());
+            let message = "confirmed nothing";
+            wrong.push(Difference::storing_all(Problem::NothingConfirmed {
+                message,
+            }));
         }
-        let found = scan::check(pacs, receiver, &mut scans[earlier..], wrong, &mut output)?;
-        output.say(&found.to_string());
-        total.confirmed += found.confirmed;
-        total.add_problems(found);
+        let found = scan::check(pacs, receiver, &mut scans[earlier..], wrong, output);
+        if let Ok(found) = &found {
+            load.lost = Some(found.lost.len());
+            load.changed = Some(found.changed.len());
+        }
+        output.numbers.loads.push(load);
+        output.say(&found?.to_string());
     }
 
     // The load may also have harmed what was there before it.
-    output.about("");
+    output.stage(Stage::Recheck);
     output.say("checking the earlier images again");
-    let found = scan::check(
-        pacs,
-        receiver,
-        &mut scans[..earlier],
-        Vec::new(),
-        &mut output,
-    )?;
-    total.add_problems(found);
-    output.say(&format!("in all: {total}"));
+    scan::check(pacs, receiver, &mut scans[..earlier], Vec::new(), output)?;
+    output.say(&format!("in all: {}", output.total));
     output.finish()
 }
 
@@ -132,7 +129,7 @@ fn send_one(pacs: &Pacs, images: usize, start: &Barrier) -> Scanner {
                 finished = Instant::now();
                 delays.push(finished - sending);
             } else {
-                refused.push(scan::refused(&image, status));
+                refused.push(Difference::refused(&image, status, false));
             }
         }
         Ok(())
@@ -147,25 +144,33 @@ fn send_one(pacs: &Pacs, images: usize, start: &Barrier) -> Scanner {
     }
 }
 
-/// Describes how fast the PACS confirmed the images.
-fn speed(scanners: &[Scanner], images: usize) -> String {
+/// Says how fast the PACS confirmed the images, of which each scanner sent so many.
+fn measure(scanners: &[Scanner], images: usize) -> Load {
     let mut delays: Vec<_> = scanners.iter().flat_map(|it| it.delays.clone()).collect();
     delays.sort_unstable();
     let started = scanners.iter().map(|scanner| scanner.started).min();
     let finished = scanners.iter().map(|scanner| scanner.finished).max();
-    let (Some(started), Some(finished), Some(worst)) = (started, finished, delays.last()) else {
-        return format!("confirmed 0 of {images} images");
-    };
-    let seconds = (finished - started).as_secs_f64();
-    format!(
-        "confirmed {} of {images} images in {seconds:.1} s, {:.1} per second. Delay per image: \
-         median {} ms, 95% within {} ms, worst {} ms",
-        delays.len(),
-        delays.len() as f64 / seconds,
-        percentile(&delays, 50).as_millis(),
-        percentile(&delays, 95).as_millis(),
-        worst.as_millis()
-    )
+    let time = started.zip(finished).filter(|_| !delays.is_empty());
+    Load {
+        scanners: scanners.len(),
+        images: scanners.len() * images,
+        image_bytes: IMAGE_BYTES,
+        confirmed: delays.len(),
+        turned_away: 0,
+        lost: None,
+        changed: None,
+        speed: time.map(|(started, finished)| {
+            let seconds = (finished - started).as_secs_f64();
+            let milliseconds = |percent| percentile(&delays, percent).as_micros() as f64 / 1000.0;
+            Speed {
+                seconds,
+                images_per_second: delays.len() as f64 / seconds,
+                median_ms: milliseconds(50),
+                within_95_ms: milliseconds(95),
+                worst_ms: milliseconds(100),
+            }
+        }),
+    }
 }
 
 /// The smallest delay that so many percent of the delays don't exceed.

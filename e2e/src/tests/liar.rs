@@ -12,7 +12,7 @@ use super::*;
 use compare::Counts;
 
 /// An image in the PACS.
-struct Entry {
+pub struct Entry {
     /// What C-FIND knows about it.
     listed: InMemDicomObject,
     /// What C-MOVE sends.
@@ -20,7 +20,7 @@ struct Entry {
 }
 
 #[derive(Clone, Copy)]
-enum Fault {
+pub enum Fault {
     Nothing,
     /// The status of the reply to each C-STORE, by the number of the image. What it
     /// refuses, it doesn't keep.
@@ -38,7 +38,7 @@ enum Fault {
 }
 
 /// A PACS that sends images to `harness`.
-fn liar(fault: Fault, harness: Pacs) -> Pacs {
+pub fn liar(fault: Fault, harness: Pacs) -> Pacs {
     let mut entries = Vec::new();
     let mut received = 0;
     let last_status = match fault {
@@ -262,19 +262,49 @@ fn run_against(fault: Fault, check: Check, accepted: &Pacs) -> (Vec<String>, Res
         values.collect::<Vec<_>>()
     });
     let receiver = matches!(check, Check::Move).then_some(&receiver);
-    let result = run(&pacs, check, receiver, set, |mut line| {
+    let say = |mut line: String| {
         let mut private = private.iter().flatten();
         assert!(!private.any(|value| line.contains(value)), "{line}");
         for (uid, number) in &numbers {
             line = line.replace(uid, number);
         }
         lines.borrow_mut().push(line);
-    });
-    (lines.into_inner(), result)
+    };
+    let mut output = Output::new(&pacs, &say);
+    let result = run(&pacs, check, receiver, set, &mut output);
+    let real_images = false;
+    let settings = match check {
+        Check::Store => Settings::Store { real_images },
+        Check::Find => Settings::Find { real_images },
+        Check::Move => Settings::Move {
+            real_images,
+            listen: Private::new().text("127.0.0.1:0"),
+        },
+    };
+    let check = saved::save_check(output, settings, &result);
+    let json = serde_json::to_string(&check).unwrap();
+    let mut private = private.iter().flatten();
+    assert!(!private.any(|value| json.contains(value)), "{json}");
+    // The same problems as in the output, in the same order.
+    let lines = lines.into_inner();
+    let mut said = lines.iter();
+    for problem in &check.problems {
+        let mut message = format!("dcm4chee: {}", problem.message);
+        for (uid, number) in &numbers {
+            message = message.replace(uid, number);
+        }
+        assert!(said.any(|line| line.trim_end() == message), "{message}");
+    }
+    let wrong = match result {
+        Err(Error::Differences { count, .. }) => count,
+        _ => check.problems.len(),
+    };
+    assert_eq!(check.problems.len(), wrong);
+    (lines, result)
 }
 
 /// For the PACS that keeps to the standard.
-fn nothing_accepted() -> Pacs {
+pub fn nothing_accepted() -> Pacs {
     pacs(String::new())
 }
 

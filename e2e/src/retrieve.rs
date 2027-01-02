@@ -9,12 +9,12 @@ use dicom_object::{InMemDicomObject, mem::InMemElement};
 use crate::{
     TIMEOUT,
     charset::{IMPLICIT_VR_LITTLE_ENDIAN, text, trimmed},
-    compare::{Counts, Difference, Problem},
+    compare::{Action, Counts, Difference, Doing, Finding, Problem, Wrong},
     dimse::{Command, Request, associate},
     error::{Error, NeverConnectedSnafu, StalledSnafu},
-    find::{Level, Query},
+    find::{Level, Name, Query},
     known_set::Image,
-    pacs::Pacs,
+    pacs::{Accepted, AcceptedKind, Pacs},
     receive::{Arrived, Receiver},
 };
 
@@ -27,29 +27,26 @@ struct Outcome {
     pending: Vec<Counts>,
 }
 
-/// Asks the PACS to send the images that the queries match to the receiver, and passes
-/// on every difference between what arrives and the images that the PACS should have.
-/// Those that it didn't confirm may be missing.
+/// Asks the PACS to send the images that the queries match to the receiver, and reports
+/// every difference between what arrives and the images that the PACS should have. Those
+/// that it didn't confirm may be missing.
 ///
 /// The queries may only have unique keys, such as those from [`crate::queries::presence`].
-///
-/// Returns the number of images that were compressed when we sent them, and came back
-/// uncompressed. The PACS is free to do that. Of their pixels, only the size is checked.
 pub fn check<'a>(
     pacs: &Pacs,
     receiver: &Receiver,
     queries: &[Query],
     images: impl Iterator<Item = &'a Image> + Clone,
-    report: &mut impl FnMut(Difference),
-) -> Result<usize, Error> {
-    let mut decompressed = BTreeSet::new();
+    report: &mut impl FnMut(Finding),
+) -> Result<(), Error> {
     for query in queries {
-        let doing = format!("moving {}", query.name);
-        let mut report = |problem| {
-            report(Difference {
-                doing: doing.clone(),
-                problem,
-            });
+        let doing = Doing {
+            action: Action::Moving,
+            what: query.name.clone(),
+        };
+        let wrong = |problem| {
+            let doing = doing.clone();
+            Finding::Wrong(Difference { doing, problem })
         };
         let is_expected = |image: &&Image| {
             let mut keys = query.keys.iter();
@@ -58,24 +55,34 @@ pub fn check<'a>(
         let expected: Vec<_> = images.clone().filter(is_expected).collect();
         let confirmed = expected.iter().filter(|image| image.is_confirmed()).count();
 
-        let outcome = request(pacs, receiver, query, &doing);
+        report(Finding::Asked);
+        let outcome = request(pacs, receiver, query, &doing.to_string());
         let mut stalled = None;
         let arrivals = receiver.take();
         for error in arrivals.errors {
-            report(Problem::Failed { error });
+            report(wrong(Problem::Failed { error }));
         }
         match outcome {
             Ok(outcome) => {
+                report(Finding::Answered);
                 // The standard doesn't say how to end a move that matches nothing, and
                 // both success and failure are common.
                 let may_fail = confirmed == 0 && is_failure(outcome.status);
                 if outcome.status != 0 && !may_fail {
-                    report(Problem::Status {
+                    report(wrong(Problem::Status {
                         status: outcome.status,
-                    });
+                    }));
                 }
-                if let Some(problem) = wrong_counts(pacs, &outcome, arrivals.images.len()) {
-                    report(problem);
+                match wrong_counts(&outcome, arrivals.images.len()) {
+                    Some(Problem::Counts {
+                        is_final: false, ..
+                    }) if pacs.miscounts_pending => report(Finding::Accepted(Accepted {
+                        kind: AcceptedKind::MiscountedPending,
+                        level: None,
+                        tag: None,
+                    })),
+                    Some(problem) => report(wrong(problem)),
+                    None => {}
                 }
             }
             Err(error @ Error::Stalled { .. }) => stalled = Some(error),
@@ -85,23 +92,23 @@ pub fn check<'a>(
                 | Error::Timeout { .. }
                 | Error::NeverConnected { .. }),
             ) => return Err(error),
-            Err(error) => report(Problem::Failed { error }),
+            Err(error) => report(wrong(Problem::Failed { error })),
         }
         if confirmed > 0 && receiver.last_active().is_none() {
-            report(Problem::NeverConnected {
+            report(wrong(Problem::NeverConnected {
                 receiver: format!("{} at {}", pacs.calling_ae, receiver.addr),
                 images: confirmed,
-            });
+            }));
         } else {
-            compare(pacs, expected, &arrivals.images, &mut decompressed)
+            compare(pacs, expected, &arrivals.images, report)
                 .into_iter()
-                .for_each(&mut report);
+                .for_each(|problem| report(wrong(problem)));
         }
         if let Some(error) = stalled {
             return Err(error);
         }
     }
-    Ok(decompressed.len())
+    Ok(())
 }
 
 fn request(pacs: &Pacs, receiver: &Receiver, query: &Query, doing: &str) -> Result<Outcome, Error> {
@@ -170,7 +177,7 @@ fn counts(command: &Command) -> Counts {
 
 /// Every image that arrived got a success status from us, so that is what the PACS
 /// should count.
-fn wrong_counts(pacs: &Pacs, outcome: &Outcome, arrived: usize) -> Option<Problem> {
+fn wrong_counts(outcome: &Outcome, arrived: usize) -> Option<Problem> {
     let problem = |counts, is_final| {
         Some(Problem::Counts {
             counts,
@@ -184,7 +191,7 @@ fn wrong_counts(pacs: &Pacs, outcome: &Outcome, arrived: usize) -> Option<Proble
     if usize::from(last.completed) != arrived || [last.remaining, last.warning, failed] != [0; 3] {
         return problem(last, true);
     }
-    if outcome.status != 0 || pacs.miscounts_pending {
+    if outcome.status != 0 {
         return None;
     }
     let is_wrong = |counts: &&Counts| {
@@ -203,8 +210,13 @@ fn compare(
     pacs: &Pacs,
     mut expected: Vec<&Image>,
     arrived: &[Arrived],
-    decompressed: &mut BTreeSet<String>,
+    report: &mut impl FnMut(Finding),
 ) -> Vec<Problem> {
+    let name = |uid: &str| Name {
+        level: Level::Image,
+        uid: Some(uid.to_owned()),
+        kind: None,
+    };
     let mut problems = Vec::new();
     let mut found = BTreeSet::new();
     for image in arrived {
@@ -218,53 +230,74 @@ fn compare(
                     let was_compressed = sent.transfer_syntax.is_encapsulated_pixel_data();
                     let is_decompressed = was_compressed && image.is_uncompressed();
                     if is_decompressed {
-                        decompressed.insert(uid.clone());
+                        report(Finding::Decompressed(sent.name()));
                     }
-                    let object = &sent.to_string();
-                    let wrong =
-                        wrong_attributes(object, &sent.dataset, &got, pacs.added_attributes);
-                    problems.extend(wrong.into_iter().filter(|problem| match problem {
-                        Problem::Value { tag, expected, .. } => {
-                            !(pacs.changed_attributes.contains(tag)
-                                && original_values(&got, *tag).contains(expected))
-                        }
-                        Problem::Attribute { tag, .. } => match *tag {
-                            tags::ORIGINAL_ATTRIBUTES_SEQUENCE => {
-                                pacs.changed_attributes.is_empty()
-                                    || sent.dataset.get(*tag).is_some()
+                    for problem in wrong_attributes(&sent.name(), &sent.dataset, &got) {
+                        let is_pixels = matches!(
+                            problem,
+                            Problem::Attribute {
+                                tag: tags::PIXEL_DATA,
+                                ..
                             }
-                            tags::PIXEL_DATA => !(is_decompressed && has_all_pixels(&got)),
-                            _ => true,
-                        },
-                        _ => true,
-                    }));
+                        );
+                        if let Some(accepted) = accepted(pacs, &got, &problem) {
+                            report(Finding::Accepted(accepted));
+                        } else if !(is_pixels && is_decompressed && has_all_pixels(&got)) {
+                            problems.push(problem);
+                        }
+                    }
                 }
                 Err(error) => problems.push(Problem::Unreadable {
-                    object: sent.to_string(),
+                    object: sent.name(),
                     error,
                 }),
             }
         } else if found.contains(uid) {
-            problems.push(Problem::Repeated {
-                object: format!("image {uid}"),
-            });
+            problems.push(Problem::Repeated { object: name(uid) });
         } else {
-            problems.push(Problem::Extra {
-                object: format!("image {uid:?}"),
-            });
+            problems.push(Problem::Extra { object: name(uid) });
         }
     }
     let missing = expected.iter().filter(|image| image.is_confirmed());
     problems.extend(missing.map(|image| Problem::Missing {
-        object: image.to_string(),
+        object: image.name(),
     }));
     problems
+}
+
+/// What we accept the problem as, if we do.
+fn accepted(pacs: &Pacs, got: &InMemDicomObject, problem: &Problem) -> Option<Accepted> {
+    let (kind, tag) = match problem {
+        Problem::Attribute {
+            tag,
+            wrong: Wrong::Added,
+            ..
+        } => match *tag {
+            tag if pacs.added_attributes.contains(&tag) => (AcceptedKind::AddedAttribute, tag),
+            tag @ tags::ORIGINAL_ATTRIBUTES_SEQUENCE if !pacs.changed_attributes.is_empty() => {
+                (AcceptedKind::OriginalsAdded, tag)
+            }
+            _ => return None,
+        },
+        Problem::Value { tag, expected, .. }
+            if pacs.changed_attributes.contains(tag)
+                && original_values(got, *tag).contains(expected) =>
+        {
+            (AcceptedKind::ChangedAttribute, *tag)
+        }
+        _ => return None,
+    };
+    Some(Accepted {
+        kind,
+        level: Some(Level::Image),
+        tag: Some(tag),
+    })
 }
 
 /// Checks what the PACS says about an image outside of its dataset.
 fn wrong_labels(sent: &Image, got: &Arrived) -> Vec<Problem> {
     let wrong = |tag, got: &str, expected: &str| Problem::Value {
-        object: sent.to_string(),
+        object: sent.name(),
         tag,
         got: Some(got.to_owned()),
         expected: expected.to_owned(),
@@ -317,32 +350,30 @@ fn has_all_pixels(image: &InMemDicomObject) -> bool {
 /// Compares every attribute. VRs may differ, because an image in Implicit VR has none, so
 /// the PACS has to work them out.
 pub fn wrong_attributes(
-    object: &str,
+    object: &Name,
     sent: &InMemDicomObject,
     got: &InMemDicomObject,
-    may_add: &[Tag],
 ) -> Vec<Problem> {
     let tags: BTreeSet<_> = sent.tags().chain(got.tags()).collect();
     tags.into_iter()
         .filter_map(|tag| {
-            let wrong = |wrong: &str| {
+            let wrong = |wrong| {
                 Some(Problem::Attribute {
-                    object: object.to_owned(),
+                    object: object.clone(),
                     tag,
-                    wrong: wrong.to_owned(),
+                    wrong,
                 })
             };
             match (sent.get(tag), got.get(tag)) {
                 (Some(sent), Some(got)) => wrong_value(object, sent, got),
-                (Some(_), None) => wrong("is missing"),
-                _ if may_add.contains(&tag) => None,
-                _ => wrong("was added"),
+                (Some(_), None) => wrong(Wrong::Missing),
+                _ => wrong(Wrong::Added),
             }
         })
         .collect()
 }
 
-fn wrong_value(object: &str, sent: &InMemElement, got: &InMemElement) -> Option<Problem> {
+fn wrong_value(object: &Name, sent: &InMemElement, got: &InMemElement) -> Option<Problem> {
     let tag = sent.tag();
     let wrong = match (sent.value(), got.value()) {
         (Value::Primitive(sent_value), Value::Primitive(got_value)) => match sent.vr() {
@@ -352,7 +383,7 @@ fn wrong_value(object: &str, sent: &InMemElement, got: &InMemElement) -> Option<
             _ => {
                 let (expected, got) = (trimmed(sent_value), trimmed(got_value));
                 return (expected != got).then(|| Problem::Value {
-                    object: object.to_owned(),
+                    object: object.clone(),
                     tag,
                     got: Some(got),
                     expected,
@@ -365,7 +396,7 @@ fn wrong_value(object: &str, sent: &InMemElement, got: &InMemElement) -> Option<
                     .items()
                     .iter()
                     .zip(got.items())
-                    .all(|(sent, got)| wrong_attributes(object, sent, got, &[]).is_empty()) =>
+                    .all(|(sent, got)| wrong_attributes(object, sent, got).is_empty()) =>
         {
             return None;
         }
@@ -375,23 +406,23 @@ fn wrong_value(object: &str, sent: &InMemElement, got: &InMemElement) -> Option<
         {
             return None;
         }
-        _ => "is different".to_owned(),
+        _ => Wrong::Different,
     };
     Some(Problem::Attribute {
-        object: object.to_owned(),
+        object: object.clone(),
         tag,
         wrong,
     })
 }
 
-fn wrong_bytes(sent: &[u8], got: &[u8]) -> Option<String> {
+fn wrong_bytes(sent: &[u8], got: &[u8]) -> Option<Wrong> {
     if sent == got {
         return None;
     }
     let same = sent.iter().zip(got).take_while(|(a, b)| a == b).count();
-    let mut wrong = format!("is wrong from byte {} on", same + 1);
-    if sent.len() != got.len() {
-        wrong += &format!(", and has {} bytes instead of {}", got.len(), sent.len());
-    }
-    Some(wrong)
+    Some(Wrong::Bytes {
+        from: same + 1,
+        expected_length: sent.len(),
+        length: got.len(),
+    })
 }

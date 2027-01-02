@@ -5,10 +5,12 @@ use std::fmt;
 use clap::ValueEnum;
 use dicom_core::Tag;
 use dicom_dictionary_std::tags;
+use serde::{Deserialize, Serialize};
 
 use crate::find::Level;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PacsName {
     Dcm4chee,
     Orthanc,
@@ -48,6 +50,62 @@ pub struct Pacs {
     /// Accepted difference: the numbers of images in pending replies to C-MOVE may be
     /// wrong. Those in the final reply may not.
     pub miscounts_pending: bool,
+}
+
+/// An accepted difference that came up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Accepted {
+    pub kind: AcceptedKind,
+    pub level: Option<Level>,
+    pub tag: Option<Tag>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AcceptedKind {
+    /// See [`Pacs::unsupported_keys`].
+    UnsupportedKey,
+    /// See [`Pacs::unknown_matches`].
+    UnknownLeftOut,
+    /// See [`Pacs::added_attributes`].
+    AddedAttribute,
+    /// See [`Pacs::changed_attributes`].
+    ChangedAttribute,
+    /// Original Attributes Sequence was added. Comes with [`Pacs::changed_attributes`].
+    OriginalsAdded,
+    /// See [`Pacs::miscounts_pending`].
+    MiscountedPending,
+}
+
+impl AcceptedKind {
+    /// Why we accept it, for the reports.
+    pub fn why(self) -> &'static str {
+        match self {
+            Self::UnsupportedKey => {
+                "DICOM lets a PACS ignore an optional key when it searches, and leave it out of \
+                 its answers (PS3.4, C.2.2.1.3)."
+            }
+            Self::UnknownLeftOut => {
+                "DICOM wants a search for a value to also return what has no value there (PS3.4, \
+                 C.2.2.1.2). PACSs commonly leave that out, and so will Damsel, because who \
+                 searches for a value doesn't want everything without one."
+            }
+            Self::AddedAttribute => {
+                "DICOM lets a PACS add what it needs to tell patients apart (PS3.4, B.4.1.3)."
+            }
+            Self::ChangedAttribute => {
+                "DICOM lets a PACS make an image match the rest of its series (PS3.4, B.4.1.3), \
+                 and the image still has the original value."
+            }
+            Self::OriginalsAdded => {
+                "This is where a PACS keeps the original values of what it changed."
+            }
+            Self::MiscountedPending => {
+                "The counts before the final reply only show progress, and those in the final \
+                 reply were right."
+            }
+        }
+    }
 }
 
 impl Pacs {

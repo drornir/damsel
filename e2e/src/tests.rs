@@ -6,6 +6,7 @@ mod crashes;
 mod liar;
 mod loads;
 mod moves;
+mod saved;
 
 use std::{
     fs,
@@ -29,10 +30,11 @@ use dicom_ul::{
 
 use super::*;
 use charset::{HEBREW, IMPLICIT_VR_LITTLE_ENDIAN, JAPANESE, UTF_8, text};
-use compare::{Problem, check};
+use compare::{Finding, Problem, check};
 use dimse::number;
 use find::{Level, Object, Query, matches, objects};
 use known_set::{Image, new_uid};
+use pacs::AcceptedKind;
 
 type Association = ServerAssociation<TcpStream>;
 
@@ -266,12 +268,22 @@ fn confirmed_set() -> KnownSet {
 }
 
 fn differences(pacs: &Pacs, queries: &[Query], images: &[Image]) -> Vec<Difference> {
-    let mut differences = Vec::new();
-    check(pacs, queries, images.iter(), &mut |difference| {
-        differences.push(difference);
+    findings(pacs, queries, images).0
+}
+
+fn findings(
+    pacs: &Pacs,
+    queries: &[Query],
+    images: &[Image],
+) -> (Vec<Difference>, Vec<pacs::Accepted>) {
+    let (mut differences, mut accepted) = (Vec::new(), Vec::new());
+    check(pacs, queries, images.iter(), &mut |finding| match finding {
+        Finding::Wrong(difference) => differences.push(difference),
+        Finding::Accepted(it) => accepted.push(it),
+        _ => {}
     })
     .unwrap();
-    differences
+    (differences, accepted)
 }
 
 fn query(set: &KnownSet, name: &str) -> Query {
@@ -477,7 +489,7 @@ fn studies(set: &KnownSet) -> Vec<String> {
     objects(Level::Study, &set.images)
         .into_iter()
         .filter(|study| study.attributes[&tags::STUDY_DATE] == "20211130")
-        .map(|study| study.name)
+        .map(|study| study.name.to_string())
         .collect()
 }
 
@@ -580,8 +592,27 @@ fn accepts_unsupported_keys_only_from_the_list() {
     assert_eq!(differences(&pacs, &queries, &set.images).len(), 15);
 
     pacs.unsupported_keys = &[(Level::Study, tags::MODALITIES_IN_STUDY)];
-    let differences = differences(&pacs, &queries, &set.images);
+    let (differences, accepted) = findings(&pacs, &queries, &set.images);
     assert!(differences.is_empty(), "{differences:?}");
+    let ignored = pacs::Accepted {
+        kind: AcceptedKind::UnsupportedKey,
+        level: Some(Level::Study),
+        tag: Some(tags::MODALITIES_IN_STUDY),
+    };
+    // Each study didn't match, and came without the attribute.
+    assert_eq!(accepted, [ignored; 30]);
+
+    // It isn't an accepted difference if the PACS doesn't make use of it.
+    let pacs = Pacs {
+        unsupported_keys: pacs.unsupported_keys,
+        ..find_with(set.images.clone(), |_| {})
+    };
+    let queries = [query(&set, "studies with StudyID 2")];
+    let (differences, accepted) = findings(&pacs, &queries, &set.images);
+    assert!(
+        differences.is_empty() && accepted.is_empty(),
+        "{accepted:?}"
+    );
 }
 
 #[test]
@@ -675,7 +706,8 @@ fn unknown_values_match_unless_accepted_otherwise() {
     assert!(found.is_empty(), "{found:?}");
 
     pacs.unknown_matches = false;
-    let found = differences(&pacs, &queries, &set.images);
+    let (found, accepted) = findings(&pacs, &queries, &set.images);
+    assert!(accepted.is_empty(), "{accepted:?}");
     assert!(
         matches!(
             &found[..],
@@ -686,6 +718,19 @@ fn unknown_values_match_unless_accepted_otherwise() {
         ),
         "{found:?}"
     );
+
+    let mut pacs = find_with(set.images.clone(), |answers| {
+        answers.retain(|answer| text(answer, tags::STUDY_ID).unwrap() != "");
+    });
+    pacs.unknown_matches = false;
+    let (found, accepted) = findings(&pacs, &queries, &set.images);
+    assert!(found.is_empty(), "{found:?}");
+    let left_out = pacs::Accepted {
+        kind: AcceptedKind::UnknownLeftOut,
+        level: Some(Level::Study),
+        tag: Some(tags::STUDY_ID),
+    };
+    assert_eq!(accepted, [left_out]);
 }
 
 #[test]

@@ -6,11 +6,19 @@ use super::{
     archive::{Archive, Faults, NO_FAULTS, Said, Stored, keep, listen},
     *,
 };
+use results::{Numbers, Outcome, ProblemKind, Stage};
 
 /// Sends to the PACS from 1 and then from 4 scanners, 5 images each.
 fn load(faults: Faults) -> Said {
     let Archive { pacs, receiver, .. } = &Archive::start(faults);
-    let said = listen(|say| load::run(pacs, receiver, &[1, 4], 5, say));
+    let settings = Settings::Load {
+        scanners: vec![1, 4],
+        images_per_scanner: 5,
+        listen: Private::new().text("127.0.0.1:0"),
+    };
+    let said = listen(pacs, settings, |output| {
+        load::run(pacs, receiver, &[1, 4], 5, output)
+    });
     assert!(said.error.is_none(), "{said:?}");
     said
 }
@@ -35,6 +43,20 @@ fn takes_everything() {
             "in all: 28 images confirmed, 0 lost, 0 changed",
         ]
     );
+
+    assert_eq!(said.check.outcome, Outcome::Passed);
+    let numbers = &said.check.numbers;
+    assert_eq!((numbers.images, numbers.confirmed), (28, 28));
+    assert_eq!((numbers.lost, numbers.changed), (Some(0), Some(0)));
+    for (load, (scanners, images)) in numbers.loads.iter().zip([(1, 5), (4, 20)]) {
+        assert_eq!(
+            [load.scanners, load.images, load.confirmed, load.turned_away],
+            [scanners, images, images, 0]
+        );
+        assert_eq!((load.lost, load.changed), (Some(0), Some(0)));
+        assert_eq!(load.image_bytes, 128 * 128 * 2);
+    }
+    assert_eq!(numbers.loads.len(), 2);
 }
 
 fn is_same_patient(a: &Image, b: &Image) -> bool {
@@ -64,7 +86,23 @@ fn loses_images_only_under_load() {
     assert_eq!(said.fine[1], ALONE);
     let counts = said.fine[3].strip_prefix("4 scanners: 20 images confirmed, ");
     let (lost, rest) = counts.unwrap().split_once(" lost, ").unwrap();
-    assert!(lost.parse::<usize>().unwrap() >= 3, "{said:?}");
+    let lost: usize = lost.parse().unwrap();
+    assert!(lost >= 3, "{said:?}");
+    let Numbers {
+        lost: in_all,
+        loads,
+        ..
+    } = &said.check.numbers;
+    assert!(in_all.unwrap() >= lost, "{said:?}");
+    assert_eq!(
+        (loads[0].lost, loads[1].lost),
+        (Some(0), Some(lost)),
+        "{said:?}"
+    );
+    let is_missing = |it: &&results::Problem| it.kind == ProblemKind::Missing;
+    let problems = said.check.problems.iter().filter(is_missing);
+    let under_load = problems.filter(|it| it.stage == Some(Stage::Scanners(4)));
+    assert_eq!(under_load.count(), lost, "{said:?}");
     assert_eq!(rest, "0 changed");
     // One line for each kind of problem, however many were lost.
     let missing = said.wrong.iter().filter(|it| it.ends_with(" is missing"));
@@ -138,6 +176,9 @@ fn harms_earlier_images() {
     );
     assert_eq!(said.wrong.len(), 1, "{said:?}");
     assert!(said.wrong[0].contains("StudyID should be"), "{said:?}");
+    assert_eq!(said.check.problems[0].stage, Some(Stage::Recheck));
+    assert_eq!(said.check.numbers.changed, Some(1));
+    assert_eq!(said.check.numbers.loads[1].changed, Some(0));
 }
 
 #[test]
@@ -175,6 +216,12 @@ fn confirms_nothing_under_load() {
     assert_eq!(said.fine[2], "4 scanners: confirmed 0 of 20 images");
     let what = "4 scanners: confirmed nothing".to_owned();
     assert!(said.wrong.contains(&what), "{said:?}");
+    let load = &said.check.numbers.loads[1];
+    assert_eq!((load.images, load.confirmed), (20, 0));
+    assert_eq!(load.speed, None);
+    let kinds = said.check.problems.iter().map(|it| it.kind);
+    let nothing = kinds.filter(|it| *it == ProblemKind::NothingConfirmed);
+    assert_eq!(nothing.count(), 1);
 }
 
 /// A PACS may have a limit, if it says that the scanner can try again later.
@@ -198,6 +245,12 @@ fn refuses_associations() {
         // One scanner sent them all, each in at least 20 ms.
         assert!(per_second(&said.fine[2]) < 50.0, "{said:?}");
         assert_eq!(said.wrong.is_empty(), is_temporary, "{said:?}");
+        let turned_away = if is_temporary { 3 } else { 0 };
+        assert_eq!(said.check.numbers.loads[1].turned_away, turned_away);
+        for problem in &said.check.problems {
+            assert_eq!(problem.kind, ProblemKind::BrokeOff);
+            assert!(problem.error.len() > 1, "{problem:?}");
+        }
         for what in &said.wrong {
             assert!(what.starts_with("4 scanners: FAKE at "), "{what}");
             let rejected = " rejected an association from DAMSEL_E2E for ";
@@ -250,6 +303,15 @@ fn measures_the_speed() {
     assert!((20.0..100.0).contains(&number("median")), "{said:?}");
     assert!(number("within") >= 100.0, "{said:?}");
     assert!(number("worst") >= number("within"), "{said:?}");
+
+    // The line leaves out the decimals.
+    let speed = said.check.numbers.loads[1].speed.as_ref().unwrap();
+    assert!((per_second - speed.images_per_second).abs() <= 0.05);
+    assert!((20.0 / speed.seconds - speed.images_per_second).abs() < 0.01);
+    assert_eq!(
+        [speed.median_ms, speed.within_95_ms, speed.worst_ms].map(f64::floor),
+        ["median", "within", "worst"].map(number)
+    );
 }
 
 #[test]

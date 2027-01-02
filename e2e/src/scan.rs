@@ -5,24 +5,30 @@ use std::{collections::BTreeSet, fmt, slice};
 
 use dicom_core::VR;
 use dicom_dictionary_std::tags;
+use dicom_object::InMemDicomObject;
 use uuid::Uuid;
 
 use crate::{
-    compare::{Difference, Problem},
+    compare::{Action, Difference, Doing, Finding, Problem},
     dimse::associate,
     error::Error,
-    find::Level,
+    find::{Level, Name},
     known_set::{Element, Image, Pixels, SOP_CLASS, is_confirmed, new_uid, text},
     output::Output,
     pacs::Pacs,
+    private::Private,
     queries::{presence, presence_of},
     receive::Receiver,
+    results::Stage,
     retrieve,
     store::store_one,
 };
 
 /// Width and height in pixels, as in most CT images.
 const SIZE: u16 = if cfg!(test) { 128 } else { 512 };
+
+/// Of the pixels of an image.
+pub const IMAGE_BYTES: usize = SIZE as usize * SIZE as usize * 2;
 
 /// A series in a study of its own, of a patient of its own.
 pub struct Scan {
@@ -87,10 +93,25 @@ impl Scan {
         Some(self.image(self.images.len(), last))
     }
 
+    /// The number of images.
+    pub fn len(&self) -> usize {
+        self.images.len()
+    }
+
+    pub fn replies(&self) -> impl Iterator<Item = u16> {
+        self.images.iter().filter_map(|sent| sent.reply)
+    }
+
     /// The number of confirmed images.
     pub fn confirmed(&self) -> usize {
-        let replies = self.images.iter().filter_map(|sent| sent.reply);
-        replies.filter(|&status| is_confirmed(status)).count()
+        self.replies()
+            .filter(|&status| is_confirmed(status))
+            .count()
+    }
+
+    pub fn hide_patient(&self, private: &mut Private) {
+        let elements = self.elements.iter().cloned();
+        private.add_patient(&InMemDicomObject::from_element_iter(elements));
     }
 
     /// Everything that was sent, confirmed or not.
@@ -120,12 +141,11 @@ fn noise(instance_uid: &str) -> Vec<u8> {
     let seed = instance_uid.bytes().fold(0_u64, |seed, byte| {
         seed.wrapping_mul(31).wrapping_add(byte.into())
     });
-    let size = usize::from(SIZE) * usize::from(SIZE) * 2;
-    let mut bytes = Vec::with_capacity(size);
+    let mut bytes = Vec::with_capacity(IMAGE_BYTES);
     // SplitMix64. A plain loop, because iterators are slow in a debug build, and that shows
     // in the results of a load.
     let mut state = seed;
-    while bytes.len() < size {
+    while bytes.len() < IMAGE_BYTES {
         state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut number = state;
         number = (number ^ (number >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -139,20 +159,10 @@ fn noise(instance_uid: &str) -> Vec<u8> {
 #[derive(Debug, Default)]
 pub struct Found {
     pub confirmed: usize,
-    /// The names of those that the PACS doesn't send back, even when asked for that
-    /// image alone.
-    pub lost: BTreeSet<String>,
-    /// The names of those that came back different. An image that was never confirmed
-    /// counts as well.
-    pub changed: BTreeSet<String>,
-}
-
-impl Found {
-    /// Adds what is wrong with images that are already counted.
-    pub fn add_problems(&mut self, other: Self) {
-        self.lost.extend(other.lost);
-        self.changed.extend(other.changed);
-    }
+    /// Those that the PACS doesn't send back, even when asked for that image alone.
+    pub lost: BTreeSet<Name>,
+    /// Those that came back different. An image that was never confirmed counts as well.
+    pub changed: BTreeSet<Name>,
 }
 
 impl fmt::Display for Found {
@@ -174,14 +184,24 @@ pub fn check(
     pacs: &Pacs,
     receiver: &Receiver,
     scans: &mut [Scan],
-    mut wrong: Vec<String>,
+    mut wrong: Vec<Difference>,
     output: &mut Output,
 ) -> Result<Found, Error> {
-    let found = compare(pacs, receiver, scans, &mut |difference| {
-        wrong.push(difference.to_string());
-    });
+    let mut found = Found::default();
+    let result = compare(
+        pacs,
+        receiver,
+        scans,
+        &mut found,
+        &mut |finding| match finding {
+            Finding::Wrong(difference) => wrong.push(difference),
+            finding => output.found(finding),
+        },
+    );
     output.wrong(wrong);
-    found
+    output.total.lost.extend(found.lost.iter().cloned());
+    output.total.changed.extend(found.changed.iter().cloned());
+    result.map(|()| found)
 }
 
 /// The PACS may have an image that it never confirmed, for example because it crashed
@@ -192,13 +212,16 @@ fn compare(
     pacs: &Pacs,
     receiver: &Receiver,
     scans: &mut [Scan],
-    report: &mut impl FnMut(Difference),
-) -> Result<Found, Error> {
-    let mut found = Found::default();
+    found: &mut Found,
+    report: &mut impl FnMut(Finding),
+) -> Result<(), Error> {
     for scan in scans.iter_mut().filter(|scan| !scan.is_wrong) {
         let images = scan.images();
         found.confirmed += scan.confirmed();
-        let mut report = |difference: Difference| {
+        let mut report = |finding| {
+            let Finding::Wrong(difference) = finding else {
+                return report(finding);
+            };
             scan.is_wrong = true;
             match &difference.problem {
                 Problem::Missing { object } => {
@@ -211,7 +234,7 @@ fn compare(
                 }
                 _ => {}
             }
-            report(difference);
+            report(Finding::Wrong(difference));
         };
 
         for query in presence_of(Level::Series, &images) {
@@ -221,16 +244,19 @@ fn compare(
                 receiver,
                 slice::from_ref(&query),
                 images.iter(),
-                &mut |difference| match difference.problem {
-                    Problem::Missing { object } => left_out.push(object),
-                    _ => report(difference),
+                &mut |finding| match finding {
+                    Finding::Wrong(Difference {
+                        problem: Problem::Missing { object },
+                        ..
+                    }) => left_out.push(object),
+                    finding => report(finding),
                 },
             )?;
             // One lost image can make the PACS give up on the whole series, so ask for
             // the others again, one by one.
             let left_out: Vec<_> = images
                 .iter()
-                .filter(|image| left_out.contains(&image.to_string()))
+                .filter(|image| left_out.contains(&image.name()))
                 .collect();
             let mut lost = 0;
             retrieve::check(
@@ -238,22 +264,32 @@ fn compare(
                 receiver,
                 &presence(left_out.iter().copied()),
                 left_out.iter().copied(),
-                &mut |difference| {
-                    lost += usize::from(matches!(difference.problem, Problem::Missing { .. }));
-                    report(difference);
+                &mut |finding| {
+                    let is_lost = matches!(
+                        finding,
+                        Finding::Wrong(Difference {
+                            problem: Problem::Missing { .. },
+                            ..
+                        })
+                    );
+                    lost += usize::from(is_lost);
+                    report(finding);
                 },
             )?;
             if left_out.len() > lost {
-                report(Difference {
-                    doing: format!("moving {}", query.name),
+                report(Finding::Wrong(Difference {
+                    doing: Doing {
+                        action: Action::Moving,
+                        what: query.name,
+                    },
                     problem: Problem::LeftOut {
                         images: left_out.len() - lost,
                     },
-                });
+                }));
             }
         }
     }
-    Ok(found)
+    Ok(())
 }
 
 /// How many images to send when nothing else is going on.
@@ -263,24 +299,20 @@ const FEW: usize = 3;
 pub fn send_few(pacs: &Pacs, output: &mut Output) -> Result<Scan, Error> {
     let mut scan = Scan::new();
     let mut wrong = Vec::new();
-    associate(pacs, SOP_CLASS, |association| {
+    let sent = associate(pacs, SOP_CLASS, |association| {
         for _ in 0..FEW {
             let image = scan.next_image();
             let status = store_one(association, &image, &mut |_| {})?;
             scan.replied(status);
             if !is_confirmed(status) {
-                wrong.push(refused(&image, status));
+                wrong.push(Difference::refused(&image, status, false));
             }
         }
         Ok(())
-    })?;
+    });
+    output.sent_scan(&scan);
     output.wrong(wrong);
-    Ok(scan)
-}
-
-/// What to say about an image that the PACS refused.
-pub fn refused(image: &Image, status: u16) -> String {
-    format!("refused {image} with status 0x{status:04X}")
+    sent.map(|()| scan)
 }
 
 /// Checks that the PACS takes a few images and sends them back. Returns `None` if it
@@ -290,6 +322,7 @@ pub fn rehearse(
     receiver: &Receiver,
     output: &mut Output,
 ) -> Result<Option<Scan>, Error> {
+    output.stage(Stage::Rehearsal);
     let mut scan = send_few(pacs, output)?;
     check(
         pacs,

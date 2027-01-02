@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::{
     charset::{self, text as text_of},
+    find::{Level, Name},
     real_images::{RealImage, freshen},
     store::is_warning,
 };
@@ -46,6 +47,14 @@ pub struct Image {
 }
 
 impl Image {
+    pub fn name(&self) -> Name {
+        Name {
+            level: Level::Image,
+            uid: Some(self.instance_uid.clone()),
+            kind: self.kind,
+        }
+    }
+
     /// Whether the PACS said that it stored the image, possibly with a warning.
     pub fn is_confirmed(&self) -> bool {
         self.reply.is_some_and(is_confirmed)
@@ -57,11 +66,9 @@ pub fn is_confirmed(status: u16) -> bool {
     status == 0 || is_warning(status)
 }
 
-/// Identifies it by UID, such as "image 2.25.1", and says which real image it is.
 impl fmt::Display for Image {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "image {}", self.instance_uid)?;
-        self.kind.map_or(Ok(()), |kind| write!(f, " ({kind})"))
+        self.name().fmt(f)
     }
 }
 
