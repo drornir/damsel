@@ -9,7 +9,7 @@ use super::{
         MAXIMUM_LENGTH, OFFERED, RELEASE, REQUEST, TRANSFER_SYNTAX, USER_INFORMATION, VERSION_NAME,
         command, item, item_with, pdu, pdu_with, pdv,
     },
-    offers, order,
+    messages, offers, order,
 };
 use crate::pacs::Pacs;
 
@@ -51,6 +51,10 @@ pub enum Ending {
     Released,
     /// The answer to our request has this status.
     Failed(u16),
+    /// We found the image there, or a part of it.
+    Stored,
+    /// The image isn't there.
+    Missing,
     /// It sent an image whose pixels aren't those that it got.
     WrongImage,
     /// It never connected to us to send the image that we asked for.
@@ -75,6 +79,8 @@ impl fmt::Display for Ending {
             Self::Silent => write!(f, "no answer"),
             Self::Released => write!(f, "released without an answer"),
             Self::Failed(status) => write!(f, "failed with status 0x{status:04X}"),
+            Self::Stored => write!(f, "stored the image"),
+            Self::Missing => write!(f, "has nothing of the image"),
             Self::WrongImage => write!(f, "sent a wrong image"),
             Self::NeverConnected => write!(f, "never connected to us"),
             Self::Nonsense => write!(f, "answered with something else"),
@@ -96,6 +102,12 @@ pub enum Then {
     /// Only a release. We look at which contexts it accepted, and with which of these transfer
     /// syntaxes if there are some.
     Look(&'static [&'static str]),
+    /// The second ones only if the PACS says nothing to the first ones.
+    Halves(Vec<u8>, Vec<u8>),
+    /// Like `Send`, but if the answer is a failure, nothing of this study may be there.
+    Refused(Vec<u8>, String),
+    /// Closes the connection right after that. Then we look if anything of this study is there.
+    Breaks(Vec<u8>, String),
 }
 
 pub struct Case {
@@ -287,7 +299,7 @@ pub fn cases(pacs: &Pacs) -> Vec<Case> {
     let invalid = Aborted(0, 0);
     let wrong_length = Aborted(2, 6);
     let mut cases = vec![
-        case("a C-ECHO", &["DIMSE-PDU-001"], Works),
+        case("a C-ECHO", &["DIMSE-PDU-001", "DIMSE-MSG-031"], Works),
         // Reserved bytes, unknown things and order.
         Case {
             opening: {
@@ -841,5 +853,6 @@ pub fn cases(pacs: &Pacs) -> Vec<Case> {
     });
     cases.extend(order::cases(&normal(), &echo_pdu()));
     cases.extend(offers::cases(pacs, &echo_pdu()));
+    cases.extend(messages::cases(pacs));
     cases
 }

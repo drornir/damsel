@@ -62,6 +62,12 @@ enum How {
     /// The answers to the contexts in another order.
     Backwards,
     NoClassUid,
+    /// A confirmation without the SOP class and instance UID, which are optional.
+    NoCopies,
+    /// A confirmation for a Message ID that nobody used.
+    OtherMessage,
+    /// A failure while it still sends the image.
+    FailsEarly,
 }
 
 pub struct Case {
@@ -222,6 +228,30 @@ pub fn cases() -> Vec<Case> {
             )
         },
         Case {
+            how: How::NoCopies,
+            ..case(
+                "gets a confirmation that doesn't name the image",
+                &["DIMSE-MSG-016"],
+                Ending::Works,
+            )
+        },
+        Case {
+            how: How::OtherMessage,
+            ..case(
+                "gets a confirmation for another Message ID",
+                &["DIMSE-MSG-026"],
+                Ending::Aborted(0, 0),
+            )
+        },
+        Case {
+            how: How::FailsEarly,
+            ..case(
+                "gets a failure while it sends an image",
+                &["DIMSE-MSG-023"],
+                Ending::Released,
+            )
+        },
+        Case {
             how: How::Instead(ABORT, &[0; 4]),
             ..case(
                 "gets an abort as the answer",
@@ -361,6 +391,7 @@ fn talk(connection: &mut Connection, pixels: &[u8], case: &Case) -> Result<Endin
     connection.inspector.accepted = accepted_ids(&answer);
     let needs_release = matches!(case.how, How::AsksToo | How::LatePiece);
     let mut is_stored = false;
+    let mut has_failed = false;
     let mut context = 1;
     loop {
         let received = match connection.read() {
@@ -372,6 +403,10 @@ fn talk(connection: &mut Connection, pixels: &[u8], case: &Case) -> Result<Endin
                 connection.send(&pdu(ABORT, &[0; 4]));
                 return Ok(Ending::Works);
             }
+            Err(Ending::Silent) if has_failed && !connection.inspector.is_halfway() => {
+                connection.send(&pdu(ABORT, &[0; 4]));
+                return Err(Ending::Released);
+            }
             Err(ending) => return Err(ending),
         };
         match received[0] {
@@ -382,14 +417,31 @@ fn talk(connection: &mut Connection, pixels: &[u8], case: &Case) -> Result<Endin
                 return Err(Ending::Nonsense);
             }
             DATA => {
-                for message in connection.inspector.data(&received) {
+                let messages = connection.inspector.data(&received);
+                let begun = connection.inspector.begun();
+                if let Some(message) = begun
+                    && matches!(case.how, How::FailsEarly)
+                    && !has_failed
+                {
+                    // Out of resources.
+                    let failure = confirm(message, case, 0xA700).ok_or(Ending::Nonsense)?;
+                    connection.send(&failure);
+                    has_failed = true;
+                }
+                for message in messages {
+                    if has_failed {
+                        continue;
+                    }
                     if !message.dataset.ends_with(pixels) {
                         return Err(Ending::WrongImage);
                     }
-                    connection.send(&confirm(&message, case).ok_or(Ending::Nonsense)?);
+                    connection.send(&confirm(&message, case, 0).ok_or(Ending::Nonsense)?);
                     is_stored = true;
                     context = message.context;
                 }
+            }
+            RELEASE if has_failed && connection.inspector.is_halfway() => {
+                return Err(Ending::Nonsense);
             }
             RELEASE => {
                 release(connection, context, case)?;
@@ -514,19 +566,27 @@ fn accepted_ids(answer: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// Our answer to a C-STORE.
-fn confirm(message: &Message, case: &Case) -> Option<Vec<u8>> {
+fn confirm(message: &Message, case: &Case, status: u16) -> Option<Vec<u8>> {
     if number(&message.command, 0x0100) != Some(0x0001) {
         return None;
     }
-    let confirmation = command(&[
+    let mut id = number(&message.command, 0x0110)?;
+    if matches!(case.how, How::OtherMessage) {
+        id = id.wrapping_add(1);
+    }
+    let (id, status) = (id.to_le_bytes(), status.to_le_bytes());
+    let mut elements = vec![
         (0x0002, value(&message.command, 0x0002)?),
-        (0x0100, &0x8001_u16.to_le_bytes()),
-        (0x0120, value(&message.command, 0x0110)?),
-        (0x0800, &0x0101_u16.to_le_bytes()),
-        (0x0900, &[0, 0]),
+        (0x0100, &[0x01, 0x80]),
+        (0x0120, &id),
+        (0x0800, &[0x01, 0x01]),
+        (0x0900, &status),
         (0x1000, value(&message.command, 0x1000)?),
-    ]);
-    Some(in_pieces(message.context, &confirmation, case.pieces))
+    ];
+    if matches!(case.how, How::NoCopies) {
+        elements.retain(|(number, _)| ![0x0002, 0x1000].contains(number));
+    }
+    Some(in_pieces(message.context, &command(&elements), case.pieces))
 }
 
 /// A command in pieces of this length, each in its own PDU.

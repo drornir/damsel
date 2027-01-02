@@ -41,8 +41,12 @@ VR) isn't in the bytes, but follows from the element.
 
 ### Elements
 
-PS3.7 9.3 and E.1. **Yes** means that it must be there, and *may* that it can be. An
-empty cell means that it isn't part of the message.
+**Yes** means that it must be there, and *may* that it can be. An empty cell means that it
+isn't part of the message.
+
+| ID | Requirement | From |
+| --- | --- | --- |
+| DIMSE-MSG-081 | Messages must have the elements that these tables say, and no others. | PS3.7 9.3, E.1 |
 
 | Element | Name                               | VR  | STORE RQ | STORE RSP | FIND RQ | FIND RSP | MOVE RQ | MOVE RSP | ECHO RQ | ECHO RSP | CANCEL RQ |
 | ------- | ---------------------------------- | --- | -------- | --------- | ------- | -------- | ------- | -------- | ------- | -------- | --------- |

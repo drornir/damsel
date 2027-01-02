@@ -99,6 +99,23 @@ pub fn command(elements: &[(u16, &[u8])]) -> Vec<u8> {
     [element(0, 0, &length.to_le_bytes()), elements].concat()
 }
 
+/// An element with its group and number.
+pub type Tagged<'a> = ((u16, u16), &'a [u8]);
+
+/// The elements of a command or of a dataset in Implicit VR Little Endian. `None` if they don't end where `bytes` does.
+pub fn elements(mut bytes: &[u8]) -> Option<Vec<Tagged<'_>>> {
+    let mut elements = Vec::new();
+    while !bytes.is_empty() {
+        let (header, rest) = bytes.split_first_chunk::<8>()?;
+        let length = u32::from_le_bytes(header[4..].try_into().ok()?);
+        let (value, rest) = rest.split_at_checked(length.try_into().ok()?)?;
+        let [group, number] = [0, 2].map(|at| u16::from_le_bytes([header[at], header[at + 1]]));
+        elements.push(((group, number), value));
+        bytes = rest;
+    }
+    Some(elements)
+}
+
 /// The value of an element of a command.
 pub fn value(mut command: &[u8], number: u16) -> Option<&[u8]> {
     loop {

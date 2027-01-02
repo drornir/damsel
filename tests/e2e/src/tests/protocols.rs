@@ -1,7 +1,7 @@
-//! A PACS that keeps to `docs/dev/dimse/pdus.md`, byte by byte, or breaks it on purpose.
+//! A PACS that keeps to `docs/dev/dimse/`, byte by byte, or breaks it on purpose.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     io::{Read, Write},
     net::{Shutdown, SocketAddr},
     sync::Mutex,
@@ -10,7 +10,7 @@ use std::{
 use super::*;
 use protocol::{
     Rule,
-    bytes::{self, number, *},
+    bytes::{self, element, number, *},
     inspect::{self, Inspector, Message},
 };
 
@@ -54,7 +54,8 @@ enum Fault {
     Nothing,
     /// Answers every request with a failure, and sends wrong images.
     Fails,
-    /// Never says that something is wrong. It closes, or goes on.
+    /// Never says that something is wrong. It closes, or goes on. It keeps half images, and
+    /// stops sending one as soon as it gets an answer.
     Careless,
     /// Takes only what it would send itself.
     Picky,
@@ -66,10 +67,15 @@ enum Fault {
     Hasty,
     /// Takes Big Endian if it can, and otherwise the last transfer syntax that it knows.
     OddTaste,
-    /// Knows only C-ECHO and CT images without compression, and each SOP class of images once.
+    /// Knows only C-ECHO, searches and CT images without compression, and each SOP class of
+    /// images once.
     Basic,
     /// Takes the first answer for that to its first context.
     ByPosition,
+    /// Says that a SOP class is wrong before it has the whole dataset.
+    Hurried,
+    /// Answers only the first request of an association.
+    Forgetful,
     Breaks(Rule),
 }
 
@@ -78,6 +84,66 @@ struct Server {
     harness: SocketAddr,
     /// The last one.
     image: Mutex<Message>,
+    /// The elements of each, by its UID.
+    images: Mutex<BTreeMap<Vec<u8>, Elements>>,
+}
+
+type Elements = Vec<((u16, u16), Vec<u8>)>;
+
+/// Those of a dataset, without group 0002.
+fn elements_of(dataset: &[u8], is_explicit: bool) -> Option<Elements> {
+    let all = match is_explicit {
+        true => explicit_elements(dataset)?,
+        false => bytes::elements(dataset)?,
+    };
+    let all = all.into_iter().filter(|((group, _), _)| *group != 2);
+    Some(all.map(|(tag, value)| (tag, value.to_vec())).collect())
+}
+
+/// Those that are complete.
+fn elements_of_half(dataset: &[u8]) -> Elements {
+    let mut lengths = (0..=dataset.len()).rev();
+    lengths
+        .find_map(|length| elements_of(&dataset[..length], false))
+        .unwrap()
+}
+
+fn explicit_elements(mut dataset: &[u8]) -> Option<Vec<Tagged<'_>>> {
+    let mut elements = Vec::new();
+    while !dataset.is_empty() {
+        let (header, mut rest) = dataset.split_first_chunk::<8>()?;
+        let [group, number, short] =
+            [0, 2, 6].map(|at| u16::from_le_bytes([header[at], header[at + 1]]));
+        let mut length = u32::from(short);
+        if [b"OB", b"OW", b"UN"].contains(&&[header[4], header[5]]) {
+            let long;
+            (long, rest) = rest.split_first_chunk()?;
+            length = u32::from_le_bytes(*long);
+        }
+        let value;
+        (value, dataset) = rest.split_at_checked(length.try_into().ok()?)?;
+        elements.push(((group, number), value));
+    }
+    Some(elements)
+}
+
+/// The value without its padding.
+fn get(elements: &Elements, tag: (u16, u16)) -> Option<&[u8]> {
+    let found = elements.iter().find(|(it, _)| *it == tag);
+    found.map(|(_, value)| trimmed(value).trim_ascii_end())
+}
+
+/// A command with another value, or without this element.
+fn edited(all: &[u8], number: u16, new: Option<&[u8]>) -> Vec<u8> {
+    let elements = bytes::elements(all).unwrap();
+    let elements = elements
+        .iter()
+        .skip(1)
+        .map(|((_, it), value)| (*it, *value));
+    let mut elements = BTreeMap::from_iter(elements);
+    elements.remove(&number);
+    elements.extend(new.map(|new| (number, new)));
+    command(&Vec::from_iter(elements))
 }
 
 /// How a side ends the association because of the other.
@@ -93,7 +159,13 @@ use Stop::{Abort, Gone, Reject};
 /// What the other side announced, and the contexts that we use with it.
 struct Open {
     maximum: u32,
-    contexts: Vec<u8>,
+    contexts: Vec<Context>,
+}
+
+struct Context {
+    id: u8,
+    class: Vec<u8>,
+    is_explicit: bool,
 }
 
 fn abort_for(reason: u8) -> Stop {
@@ -168,12 +240,30 @@ impl Server {
         let mut messages = Messages::default();
         let mut has_answered = false;
         loop {
-            let received = self.read(stream)?;
+            let received = self.read(stream);
+            let is_over = received.as_ref().is_ok_and(|it| it[0] == ABORT) || received.is_err();
+            if is_over && messages.has_command && self.fault == Fault::Careless {
+                let half = elements_of_half(&messages.message.dataset);
+                self.images.lock().unwrap().insert(Vec::new(), half);
+            }
+            let received = received?;
             match received[0] {
                 DATA => {
-                    for message in messages.take(&received, &open, self.fault)? {
+                    let complete = messages.take(&received, &open, self.fault)?;
+                    let begun = &messages.message;
+                    if self.fault == Fault::Hurried
+                        && messages.has_command
+                        && value(&begun.command, 0x0002).map(trimmed) != Some(CT_IMAGES)
+                    {
+                        return self.respond(stream, begun, &open, 0x0122, &[]);
+                    }
+                    for message in complete {
+                        if self.fault == Fault::Forgetful && has_answered {
+                            continue;
+                        }
                         self.answer(stream, &message, &open)?;
-                        has_answered = true;
+                        // A C-CANCEL gets none.
+                        has_answered |= number(&message.command, 0x0100) != Some(0x0FFF);
                     }
                 }
                 RELEASE if messages.has_begun => return Err(Abort(0, 0)),
@@ -236,8 +326,13 @@ impl Server {
         let mut answers = Vec::new();
         for (index, (id, parts)) in contexts.iter().enumerate() {
             let choice = self.choose(parts, &contexts, index);
-            if choice.is_ok() {
-                accepted.push(*id);
+            if let Ok(syntax) = choice {
+                let class = parts.iter().find(|it| it.kind == ABSTRACT_SYNTAX);
+                accepted.push(Context {
+                    id: *id,
+                    class: class.map_or(Vec::new(), |it| name_of(it).to_vec()),
+                    is_explicit: syntax == EXPLICIT,
+                });
             }
             let result = choice.err().unwrap_or(0);
             let offered = parts.iter().find(|it| it.kind == TRANSFER_SYNTAX);
@@ -314,7 +409,7 @@ impl Server {
         let is_plain = PLAIN.contains(&&class[..]);
         let is_basic = self.fault == Fault::Basic;
         let mut before = contexts[..index].iter();
-        if is_basic && class != PLAIN[0] {
+        if is_basic && !PLAIN[..2].contains(&&class[..]) {
             if class != CT_IMAGES {
                 return Err(3);
             }
@@ -417,38 +512,145 @@ impl Server {
     }
 
     fn answer(&self, stream: &mut TcpStream, request: &Message, open: &Open) -> Result<(), Stop> {
-        if contradicts_itself(&request.command) {
+        let field = number(&request.command, 0x0100).unwrap();
+        if field == 0x0FFF {
+            return Ok(());
+        }
+        if field & 0x8000 != 0 || value(&request.command, 0x0110).is_none() {
             return Err(Abort(0, 0));
         }
-        let field = number(&request.command, 0x0100).unwrap();
-        let mut status: u16 = if self.fault == Fault::Fails {
-            0x0110
-        } else {
-            0
+        let mut contexts = open.contexts.iter();
+        let context = contexts.find(|it| it.id == request.context).unwrap();
+        let class = value(&request.command, 0x0002).map_or(&context.class[..], trimmed);
+        let fits = match field {
+            0x0001 => !PLAIN.contains(&class),
+            0x0020 => [PLAIN[1], PLAIN[3]].contains(&class),
+            0x0021 => [PLAIN[2], PLAIN[4]].contains(&class),
+            _ => class == PLAIN[0],
         };
-        match field {
-            0x0030 => {}
-            0x0001 => {
-                // The check can't go on without it.
-                status = 0;
-                let (command, dataset) = (request.command.clone(), request.dataset.clone());
-                let context = request.context;
-                *self.image.lock().unwrap() = Message {
-                    context,
-                    command,
-                    dataset,
-                };
+        let is_right = class == context.class && fits || self.fault == Fault::Careless;
+        let is_careless = self.fault == Fault::Careless;
+        // The check can't go on without the big one.
+        let may_work = self.fault != Fault::Fails || request.dataset.len() > 4096;
+        let status = match field {
+            _ if !may_work => 0x0110,
+            0x0001 | 0x0020 | 0x0021 | 0x0030 if !is_right => 0x0122,
+            0x0030 => 0,
+            0x0001 | 0x0020 | 0x0021 if request.dataset.is_empty() && !is_careless => 0xC000,
+            0x0001 => self.store(request, context),
+            0x0020 => return self.find(stream, request, open),
+            0x0021 => {
+                self.send_image();
+                0
             }
-            0x0021 => self.send_image(),
-            _ => panic!("{field:04X}"),
+            _ if is_careless => 0,
+            _ => 0x0211,
+        };
+        self.respond(stream, request, open, status, &[])
+    }
+
+    /// The status for it.
+    fn store(&self, request: &Message, context: &Context) -> u16 {
+        let Some(elements) = elements_of(&request.dataset, context.is_explicit) else {
+            return if self.fault == Fault::Careless {
+                0
+            } else {
+                0xC000
+            };
+        };
+        let of_command = |number| value(&request.command, number).map(trimmed);
+        let uid = get(&elements, (0x0008, 0x0018)).unwrap_or_default();
+        let is_same = of_command(0x1000).is_none_or(|it| it == uid)
+            && get(&elements, (0x0008, 0x0016)) == Some(&context.class[..]);
+        let mut images = self.images.lock().unwrap();
+        if self.fault != Fault::Careless {
+            if !is_same {
+                return 0xA900;
+            }
+            if images.get(uid).is_some_and(|before| *before != elements) {
+                return 0xC001;
+            }
         }
-        let response = command(&[
-            (0x0002, value(&request.command, 0x0002).unwrap()),
-            (0x0100, &(field | 0x8000).to_le_bytes()),
-            (0x0120, value(&request.command, 0x0110).unwrap()),
-            (0x0800, &0x0101_u16.to_le_bytes()),
-            (0x0900, &status.to_le_bytes()),
-        ]);
+        images.insert(uid.to_vec(), elements);
+        *self.image.lock().unwrap() = Message {
+            context: request.context,
+            command: request.command.clone(),
+            dataset: request.dataset.clone(),
+        };
+        0
+    }
+
+    /// Knows only searches for a study by its UID.
+    fn find(&self, stream: &mut TcpStream, request: &Message, open: &Open) -> Result<(), Stop> {
+        const STUDY: (u16, u16) = (0x0020, 0x000D);
+        let asked = elements_of(&request.dataset, false).unwrap();
+        let study = get(&asked, STUDY).unwrap();
+        let has_it = |all: &Elements| get(all, STUDY) == Some(study);
+        if self.images.lock().unwrap().values().any(has_it) {
+            let study = value_of(&asked, STUDY);
+            let found = [
+                element(0x0008, 0x0052, b"STUDY "),
+                element(0x0020, 0x000D, study),
+            ];
+            self.respond(stream, request, open, 0xFF00, &found.concat())?;
+        }
+        self.respond(stream, request, open, 0, &[])
+    }
+
+    fn respond(
+        &self,
+        stream: &mut TcpStream,
+        request: &Message,
+        open: &Open,
+        status: u16,
+        dataset: &[u8],
+    ) -> Result<(), Stop> {
+        let field = number(&request.command, 0x0100).unwrap() | 0x8000;
+        let mut message_id = number(&request.command, 0x0110).unwrap();
+        if self.breaks(inspect::SAME_REQUEST) {
+            message_id += 1;
+        }
+        let status = match self.breaks(inspect::STATUS) {
+            true => 0x0001,
+            false => status,
+        };
+        let kind: u16 = if dataset.is_empty() { 0x0101 } else { 1 };
+        let (field, message_id) = (field.to_le_bytes(), message_id.to_le_bytes());
+        let (kind, status) = (kind.to_le_bytes(), status.to_le_bytes());
+        let mut elements = vec![
+            (0x0100, &field[..]),
+            (0x0120, &message_id),
+            (0x0800, &kind),
+            (0x0900, &status),
+        ];
+        let class = value(&request.command, 0x0002);
+        if let Some(class) = class.filter(|_| !self.breaks(inspect::COPIED_UIDS)) {
+            let class = match self.breaks(inspect::EVEN_VALUES) {
+                true => trimmed(class),
+                false => class,
+            };
+            elements.insert(0, (0x0002, class));
+        }
+        if let Some(instance) = value(&request.command, 0x1000) {
+            elements.push((0x1000, instance));
+        }
+        if self.breaks(inspect::ELEMENT_ORDER) {
+            elements.swap(0, 1);
+        }
+        if self.breaks(inspect::ELEMENTS) {
+            elements.insert(2, (0x0110, &message_id));
+        }
+        if self.breaks(inspect::COMMENT) {
+            elements.push((0x0902, &[b'A'; 66]));
+        }
+        let mut response = command(&elements);
+        if self.breaks(inspect::GROUP_LENGTH) {
+            response[8] += 2;
+        }
+        if self.breaks(inspect::READABLE) {
+            response.extend([0; 4]);
+            response[8] += 4;
+        }
         let (half, rest) = response.split_at(20);
         let id = request.context;
         let all = match () {
@@ -465,6 +667,15 @@ impl Server {
             () if self.breaks(inspect::CONTROL_BITS) => vec![pdv(id, 0x83, &response)],
             () => self.cut(id, COMMAND, &response, open.maximum),
         };
+        let mut all = all;
+        if !dataset.is_empty() {
+            all.extend(self.cut(id, 0, dataset, open.maximum));
+        } else if self.breaks(inspect::NO_DATASET) {
+            all.push(pdv(id, LAST, &element(0x0008, 0x0052, b"STUDY ")));
+        }
+        if self.breaks(inspect::ONCE) {
+            all.extend(all.clone());
+        }
         all.iter().try_for_each(|it| self.write_data(stream, it))
     }
 
@@ -587,7 +798,14 @@ impl Server {
         if self.fault == Fault::Fails {
             *dataset.last_mut().unwrap() ^= 1;
         }
-        let mut pieces = self.cut(1, COMMAND, &image.command, maximum);
+        let mut command = image.command.clone();
+        if self.breaks(inspect::DATASET_TYPE) {
+            command = edited(&command, 0x0800, Some(&[0, 0]));
+        }
+        if self.breaks(inspect::FILE_ELEMENTS) {
+            dataset = [element(0x0002, 0x0010, EXPLICIT), dataset].concat();
+        }
+        let mut pieces = self.cut(1, COMMAND, &command, maximum);
         let data = self.cut(1, 0, &dataset, maximum);
         let after = pieces.len();
         pieces.extend(data);
@@ -600,19 +818,41 @@ impl Server {
         if self.breaks(inspect::ACCEPTED_CONTEXT) {
             pieces.iter_mut().for_each(|it| it[4] = 3);
         }
-        for piece in pieces {
-            self.write_data(stream, &piece)?;
+        for (index, piece) in pieces.iter().enumerate() {
+            self.write_data(stream, piece)?;
+            if self.fault == Fault::Careless && index == 1 {
+                let _ = stream.set_read_timeout(Some(Duration::from_millis(50)));
+                let has_answer = self.read(stream).is_ok();
+                let _ = stream.set_read_timeout(None);
+                if has_answer {
+                    return Ok(None);
+                }
+            }
         }
+        let context = |id| Context {
+            id,
+            class: Vec::new(),
+            is_explicit: id == 3,
+        };
         let open = Open {
             maximum,
-            contexts: vec![1, 3],
+            contexts: vec![context(1), context(3)],
         };
         let mut messages = Messages::default();
         loop {
             let received = self.read(stream)?;
             match received[0] {
-                DATA if messages.take(&received, &open, self.fault)?.is_empty() => {}
-                DATA => return Ok(None),
+                DATA => {
+                    let answers = messages.take(&received, &open, self.fault)?;
+                    let Some(answer) = answers.first() else {
+                        continue;
+                    };
+                    let is_ours = number(&answer.command, 0x0120) == number(&image.command, 0x0110);
+                    return match is_ours || self.fault == Fault::Careless {
+                        true => Ok(None),
+                        false => Err(Abort(0, 0)),
+                    };
+                }
                 ABORT => return self.end(stream).map(Some),
                 _ => return Err(abort_for(2)),
             }
@@ -664,6 +904,30 @@ fn one<'a, 'b>(all: &'a [Item<'b>], kind: u8) -> Result<Option<&'a Item<'b>>, St
     }
 }
 
+/// Of an element that is there, with its padding.
+fn value_of(elements: &Elements, tag: (u16, u16)) -> &[u8] {
+    let (_, value) = elements.iter().find(|(it, _)| *it == tag).unwrap();
+    value
+}
+
+/// Whether a dataset follows a command. It is invalid if we can't read what we need.
+fn has_dataset(command: &[u8]) -> Result<bool, Stop> {
+    let all = bytes::elements(command).ok_or(Abort(0, 0))?;
+    let is_number =
+        |number: &u16| [0x0100, 0x0110, 0x0120, 0x0700, 0x0800, 0x0900].contains(number);
+    let is_wrong = |((_, number), value): &Tagged| is_number(number) && value.len() != 2;
+    if all.iter().any(is_wrong) || contradicts_itself(command) {
+        return Err(Abort(0, 0));
+    }
+    let field = number(command, 0x0100).ok_or(Abort(0, 0))?;
+    match (number(command, 0x0800), field) {
+        (Some(kind), _) => Ok(kind != 0x0101),
+        (None, 0x0001 | 0x0020 | 0x0021) => Ok(true),
+        (None, 0x0030 | 0x0FFF | 0x8000..) => Ok(false),
+        (None, _) => Err(Abort(0, 0)),
+    }
+}
+
 /// Whether an element comes again with another value.
 fn contradicts_itself(mut command: &[u8]) -> bool {
     let whole = command;
@@ -704,7 +968,7 @@ impl Messages {
         }
         let mut complete = Vec::new();
         for pdv in pdvs {
-            if !open.contexts.contains(&pdv.context) {
+            if !open.contexts.iter().any(|it| it.id == pdv.context) {
                 return Err(abort_for(6));
             }
             let is_command = pdv.control & COMMAND != 0;
@@ -722,7 +986,7 @@ impl Messages {
             if pdv.control & LAST == 0 {
                 continue;
             }
-            if is_command && number(&self.message.command, 0x0800) != Some(0x0101) {
+            if is_command && has_dataset(&self.message.command)? {
                 self.has_command = true;
             } else {
                 complete.push(std::mem::take(self).message);
@@ -748,6 +1012,7 @@ fn run_with(fault: Fault, accept: impl FnOnce(&mut Pacs)) -> results::Check {
         fault,
         harness: receiver.addr,
         image: Mutex::default(),
+        images: Mutex::default(),
     });
     thread::spawn(move || {
         for stream in listener.incoming() {
@@ -803,12 +1068,20 @@ fn every_case_can_fail() {
         BTreeSet::from_iter(cases.map(|it| it.name.clone()))
     };
     assert!(failing.is_superset(&that(&["works"])));
-    assert!(careless.is_disjoint(&that(&["works", "accepted all contexts"])));
+    let works = that(&["works", "accepted all contexts"]);
+    let failed = Vec::from_iter(careless.intersection(&works));
+    assert_eq!(failed, [""; 0]);
+    let halves = [
+        "a connection that ends in the middle of an image",
+        "an abort in the middle of an image",
+        "gets a failure while it sends an image",
+    ];
+    assert!(halves.iter().all(|it| careless.contains(*it)));
     let just_ends = that(&["closed without a word", "released without an answer"]);
     assert!(deaf.is_subset(&just_ends));
     let choices = cases.iter().filter(|it| it.expected.contains("with 1.2."));
     assert!(odd.is_superset(&choices.map(|it| it.name.clone()).collect()));
-    assert_eq!(basic, that(&["accepted all contexts"]));
+    assert!(basic.is_superset(&that(&["accepted all contexts"])));
 
     let all = BTreeSet::from_iter(cases.iter().map(|it| it.name.clone()));
     let caught = BTreeSet::from_iter([failing, careless, deaf, odd, basic].into_iter().flatten());
@@ -821,6 +1094,26 @@ fn catches_a_pacs_that_goes_by_the_position_of_an_answer() {
     let wrong = wrong(&run(Fault::ByPosition).0);
     let expected = "gets the answers to its contexts in another order";
     assert_eq!(Vec::from_iter(wrong), [expected]);
+}
+
+#[test]
+fn catches_a_pacs_that_answers_before_it_has_everything() {
+    let wrong = wrong(&run(Fault::Hurried).0);
+    let expected = "a wrong SOP class, and half a dataset for a while";
+    assert!(wrong.contains(expected), "{wrong:?}");
+    assert!(!wrong.contains("an image"), "{wrong:?}");
+}
+
+#[test]
+fn catches_a_pacs_that_answers_only_once() {
+    let expected = [
+        "two C-ECHOs at once",
+        "the same image twice",
+        "the same image twice, in different transfer syntaxes",
+        "two different images with the same UID",
+    ];
+    let expected = BTreeSet::from(expected.map(str::to_owned));
+    assert_eq!(wrong(&run(Fault::Forgetful).0), expected);
 }
 
 #[test]
@@ -952,6 +1245,7 @@ fn reads_and_writes_real_messages() {
 
     let mut inspector = Inspector::new(MAXIMUM);
     inspector.pdu(accept, request);
+    inspector.sent(echo);
     let messages = inspector.data(reply);
     assert!(inspector.broken.is_empty(), "{:?}", inspector.broken);
     assert_eq!(number(&messages[0].command, 0x0900), Some(0));
