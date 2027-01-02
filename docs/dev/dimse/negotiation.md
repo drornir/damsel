@@ -59,7 +59,7 @@ a no:
 | 0      | accepted                        |                                                        |
 | 1      | refused by the user             | this system may not use this SOP class                 |
 | 2      | refused, no reason              | never                                                  |
-| 3      | abstract syntax not supported   | Damsel doesn't know the SOP class, or doesn't offer it |
+| 3      | abstract syntax not supported   | Damsel doesn't know the SOP class, doesn't offer it, or none is named |
 | 4      | transfer syntaxes not supported | Damsel takes none of those offered                     |
 
 ### As acceptor

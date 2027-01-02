@@ -34,7 +34,9 @@ VR) isn't in the bytes, but follows from the element.
 | DIMSE-MSG-005 | Group Length must be sent first, and count the bytes after itself. | PS3.7 9.3, E.1 |
 | DIMSE-MSG-006 | The received Group Length must not be relied on. The control header of the last PDV says where the command ends. | PS3.7 6.3.1, Damsel, proposed |
 | DIMSE-MSG-007 | Unknown elements must be skipped. | Damsel, proposed |
-| DIMSE-MSG-008 | Damsel must abort, with source 0, if a command set can't be read: an element runs past the end, comes twice, has the wrong size for a number, or is missing and needed to answer (Command Field and Message ID). | Damsel, proposed |
+| DIMSE-MSG-008 | Damsel must abort, with source 0, if a command set can't be read: an element runs past the end, has the wrong size for a number, or is missing and needed to answer (Command Field and Message ID). | Damsel, proposed |
+| DIMSE-MSG-078 | If an element comes twice in a command set with the same value, it must count once. | Damsel, decided |
+| DIMSE-MSG-079 | If an element comes twice in a command set with different values, Damsel must abort with source 0, for the same reason as in DIMSE-PDU-040. | Damsel, proposed |
 | DIMSE-MSG-009 | If another required element is missing, the answer must be a failure: C000 for C-STORE, C-FIND and C-MOVE. | Damsel, proposed |
 
 ### Elements

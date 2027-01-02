@@ -158,11 +158,11 @@ impl Server {
         let mut answers = Vec::new();
         for (id, parts) in contexts {
             let of = |kind| parts.iter().filter(move |it| it.kind == kind);
-            let class = name_of(of(ABSTRACT_SYNTAX).next().unwrap());
+            let class = of(ABSTRACT_SYNTAX).next().map(name_of);
             let result = match () {
                 () if self.fault == Fault::Careless => 0,
                 // No SOP class has a space in it.
-                () if class.contains(&b' ') => 3,
+                () if class.is_none_or(|it| it.contains(&b' ')) => 3,
                 () if !of(TRANSFER_SYNTAX).any(|it| name_of(it) == IMPLICIT) => 4,
                 () => 0,
             };
@@ -224,7 +224,7 @@ impl Server {
             let parts = items(parts).ok_or(abort_for(6))?;
             let count = |kind| parts.iter().filter(|it| it.kind == kind).count();
             if count(TRANSFER_SYNTAX) == 0
-                || one(&parts, ABSTRACT_SYNTAX)?.is_some() != (context == OFFERED)
+                || one(&parts, ABSTRACT_SYNTAX)?.is_some() && context == ANSWERED
                 || contexts.iter().any(|(id, _)| *id == fields[0])
             {
                 return Err(abort_for(5));
@@ -253,6 +253,9 @@ impl Server {
     }
 
     fn answer(&self, stream: &mut TcpStream, request: &Message, open: &Open) -> Result<(), Stop> {
+        if contradicts_itself(&request.command) {
+            return Err(Abort(0, 0));
+        }
         let field = number(&request.command, 0x0100).unwrap();
         let mut status: u16 = if self.fault == Fault::Fails {
             0x0110
@@ -428,6 +431,21 @@ fn one<'a, 'b>(all: &'a [Item<'b>], kind: u8) -> Result<Option<&'a Item<'b>>, St
         true => Ok(first),
         false => Err(abort_for(5)),
     }
+}
+
+/// Whether an element comes again with another value.
+fn contradicts_itself(mut command: &[u8]) -> bool {
+    let whole = command;
+    while let Some((header, rest)) = command.split_first_chunk::<8>() {
+        let number = u16::from_le_bytes([header[2], header[3]]);
+        let length = u32::from_le_bytes(header[4..].try_into().unwrap());
+        let (here, rest) = rest.split_at(usize::try_from(length).unwrap());
+        if value(whole, number) != Some(here) {
+            return true;
+        }
+        command = rest;
+    }
+    false
 }
 
 fn maximum(user: &[Item]) -> Result<u32, Stop> {
