@@ -1,5 +1,5 @@
 # Dev tools and tasks. Rust itself is pinned in rust-toolchain.toml.
-# Set up with `mise trust && mise install cargo-deny`.
+# Set up with `mise install`.
 
 [settings]
 # Otherwise `mise run` first installs whatever is missing from your global config.
@@ -7,7 +7,7 @@ task.run_auto_install = false
 
 [tools]
 cargo-deny = "0.22.3"
-# Optional: only the agent hooks use it, and any recent python3 works.
+# For the agent hooks. Any recent python3 works too.
 python = "3.14"
 
 [tasks.fmt]
