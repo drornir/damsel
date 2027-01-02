@@ -4,6 +4,7 @@
 mod archive;
 mod crashes;
 mod docker;
+mod formats;
 mod liar;
 mod lines;
 mod loads;

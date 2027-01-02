@@ -163,7 +163,7 @@ fn passed() {
         [75; 4]
     );
     // `store` doesn't look at these, so they aren't 0.
-    let others = [numbers.decompressed, numbers.lost, numbers.changed];
+    let others = [numbers.not_compared, numbers.lost, numbers.changed];
     assert_eq!(others, [None; 3]);
     assert!(before <= check.started && check.started <= Timestamp::now());
     let since = Timestamp::now().duration_since(before).as_secs_f64();
@@ -771,14 +771,14 @@ fn says_what_was_not_accepted() {
     };
     // Several queries can find the same image.
     for number in [1, 2, 1] {
-        output.found(Finding::Decompressed(name(number)));
+        output.found(Finding::NotCompared(name(number)));
     }
     let settings = Settings::Move {
         real_images: true,
         listen: output.private.text(""),
     };
     let numbers = save_check(output, settings, &Ok(())).numbers;
-    assert_eq!(numbers.decompressed, Some(2));
+    assert_eq!(numbers.not_compared, Some(2));
     let [not_accepted] = &numbers.not_accepted[..] else {
         panic!("{numbers:?}")
     };

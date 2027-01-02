@@ -33,11 +33,18 @@ dicom-core = "0.10.1"
 dicom-dictionary-std = { version = "0.10.1", features = ["sop-class"] }
 dicom-encoding = { version = "0.10.1", default-features = false }
 dicom-object = "0.10.1"
-dicom-transfer-syntax-registry = { version = "0.10.1", default-features = false }
+# Its decoders for JPEG and JPEG 2000 are off. The first comes with an encoder whose license
+# isn't on our list, and the second with C code translated to unsafe Rust, which touched memory
+# that it may not.
+dicom-transfer-syntax-registry = { version = "0.10.1", default-features = false, features = ["rle"] }
 dicom-ul = "0.10.1"
+# For JPEG 2000. Without "simd" it has no unsafe code at all.
+hayro-jpeg2000 = { version = "0.6", default-features = false, features = ["std"] }
 jiff = { version = "1", default-features = false, features = ["std", "serde"] }
 # The HTML report. It escapes every value, and the compiler checks the markup.
 maud = "0.28"
+# For lossless JPEG.
+jpeg-decoder = { version = "0.3.2", default-features = false }
 # For the width of the terminal.
 rustix = { version = "1", features = ["termios"] }
 serde = { version = "1", features = ["derive"] }

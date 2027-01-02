@@ -12,7 +12,7 @@ use std::{
 
 use dicom_core::{DataElement, PrimitiveValue, VR};
 use dicom_dictionary_std::tags;
-use dicom_encoding::transfer_syntax::TransferSyntaxIndex;
+use dicom_encoding::{TransferSyntax, TransferSyntaxIndex};
 use dicom_object::InMemDicomObject;
 use dicom_transfer_syntax_registry::TransferSyntaxRegistry;
 use dicom_ul::{ServerAssociation, ServerAssociationOptions};
@@ -99,19 +99,16 @@ pub struct Arrivals {
 pub struct Arrived {
     pub instance_uid: String,
     pub sop_class: String,
-    pub transfer_syntax: String,
+    transfer_syntax: String,
     bytes: Vec<u8>,
 }
 
 impl Arrived {
-    /// Whether the PACS sent it without compression.
-    pub fn is_uncompressed(&self) -> bool {
-        TransferSyntaxRegistry
-            .get(&self.transfer_syntax)
-            .is_some_and(|syntax| !syntax.is_encapsulated_pixel_data())
-    }
-
-    pub fn decode(&self, pacs: &Pacs) -> Result<InMemDicomObject, Error> {
+    /// Returns the format that it is in as well.
+    pub fn decode(
+        &self,
+        pacs: &Pacs,
+    ) -> Result<(InMemDicomObject, &'static TransferSyntax), Error> {
         let doing = format!("sending us image {:?}", self.instance_uid);
         let syntax = TransferSyntaxRegistry
             .get(&self.transfer_syntax)
@@ -120,7 +117,7 @@ impl Arrived {
                 doing: &doing,
                 problem: "we don't know the transfer syntax",
             })?;
-        charset::decode(&self.bytes, syntax, pacs, &doing)
+        Ok((charset::decode(&self.bytes, syntax, pacs, &doing)?, syntax))
     }
 }
 

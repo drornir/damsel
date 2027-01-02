@@ -4,6 +4,7 @@ use std::{collections::BTreeSet, time::Instant};
 
 use dicom_core::{DicomValue as Value, Tag, VR, header::Header};
 use dicom_dictionary_std::{tags, uids};
+use dicom_encoding::TransferSyntax;
 use dicom_object::{InMemDicomObject, mem::InMemElement};
 
 use crate::{
@@ -15,6 +16,7 @@ use crate::{
     find::{Level, Name, Query},
     known_set::Image,
     pacs::{Accepted, AcceptedKind, Pacs},
+    pixels::{self, Comparison, Formatted},
     receive::{Arrived, Receiver},
 };
 
@@ -225,26 +227,13 @@ fn compare(
         if let Some(index) = expected.iter().position(|it| it.instance_uid == *uid) {
             let sent = expected.remove(index);
             found.insert(uid);
-            problems.extend(wrong_labels(sent, image));
+            problems.extend(wrong_sop_class(sent, image));
             match image.decode(pacs) {
-                Ok(got) => {
-                    let was_compressed = sent.transfer_syntax.is_encapsulated_pixel_data();
-                    let is_decompressed = was_compressed && image.is_uncompressed();
-                    if is_decompressed {
-                        report(Finding::Decompressed(sent.name()));
-                    }
-                    for problem in wrong_attributes(&sent.name(), &sent.dataset, &got) {
-                        let is_pixels = matches!(
-                            problem,
-                            Problem::Attribute {
-                                tag: tags::PIXEL_DATA,
-                                ..
-                            }
-                        );
-                        if let Some(accepted) = accepted(pacs, &got, &problem) {
-                            report(Finding::Accepted(accepted));
-                        } else if !(is_pixels && is_decompressed && has_all_pixels(&got)) {
-                            problems.push(problem);
+                Ok((got, format)) => {
+                    for problem in wrong_content(sent, &got, format, report) {
+                        match accepted(pacs, &got, &problem) {
+                            Some(accepted) => report(Finding::Accepted(accepted)),
+                            None => problems.push(problem),
                         }
                     }
                 }
@@ -296,27 +285,75 @@ fn accepted(pacs: &Pacs, got: &InMemDicomObject, problem: &Problem) -> Option<Ac
     })
 }
 
-/// Checks what the PACS says about an image outside of its dataset.
-fn wrong_labels(sent: &Image, got: &Arrived) -> Vec<Problem> {
-    let wrong = |tag, got: &str, expected: &str| Problem::Value {
+fn wrong_sop_class(sent: &Image, got: &Arrived) -> Option<Problem> {
+    (got.sop_class != sent.sop_class).then(|| Problem::Value {
         object: sent.name(),
-        tag,
-        got: Some(got.to_owned()),
-        expected: expected.to_owned(),
-    };
-    let mut problems = Vec::new();
-    if got.sop_class != sent.sop_class {
-        let tag = tags::AFFECTED_SOP_CLASS_UID;
-        problems.push(wrong(tag, &got.sop_class, &sent.sop_class));
+        tag: tags::AFFECTED_SOP_CLASS_UID,
+        got: Some(got.sop_class.clone()),
+        expected: sent.sop_class.clone(),
+    })
+}
+
+/// Compares an image with the one that came back, which may be in another format.
+fn wrong_content(
+    sent: &Image,
+    got: &InMemDicomObject,
+    format: &TransferSyntax,
+    report: &mut impl FnMut(Finding),
+) -> Vec<Problem> {
+    let object = sent.name();
+    let mut problems = wrong_attributes(&object, &sent.dataset, got);
+    let (had, has) = (sent.transfer_syntax, format);
+    let is_same_format = had.uid() == has.uid();
+    if !(had.is_encapsulated_pixel_data() || has.is_encapsulated_pixel_data()) {
+        return problems;
     }
-    // Nobody can read pixels that are labelled as another kind of compression.
-    let syntax = sent.transfer_syntax;
-    if syntax.is_encapsulated_pixel_data()
-        && !got.is_uncompressed()
-        && got.transfer_syntax != syntax.uid()
-    {
-        let tag = tags::TRANSFER_SYNTAX_UID;
-        problems.push(wrong(tag, &got.transfer_syntax, syntax.uid()));
+    let all = problems.len();
+    problems.retain(|problem| {
+        let is_changed = |tag: &Tag, wrong: &Wrong| {
+            *tag == tags::PIXEL_DATA && !matches!(wrong, Wrong::Missing | Wrong::Added)
+        };
+        !matches!(problem, Problem::Attribute { tag, wrong, .. } if is_changed(tag, wrong))
+    });
+    let is_same_bytes = problems.len() == all;
+    if is_same_format && is_same_bytes {
+        return problems;
+    }
+    let wrong_format = || Problem::Value {
+        object: object.clone(),
+        tag: tags::TRANSFER_SYNTAX_UID,
+        got: Some(has.uid().to_owned()),
+        expected: had.uid().to_owned(),
+    };
+    if !is_same_format && !pixels::may_be_lossless(has) {
+        problems.push(wrong_format());
+        return problems;
+    }
+    if !is_same_format {
+        problems.retain(|problem| !pixels::follows_format(problem, has));
+    }
+    let sent = Formatted {
+        dataset: &sent.dataset,
+        format: had,
+    };
+    let got = Formatted {
+        dataset: got,
+        format: has,
+    };
+    match pixels::compare(sent, got) {
+        Ok(Comparison::Same) => {}
+        // It only changed the label, and now nobody can read the pixels.
+        Ok(Comparison::NotComparable) | Err(_) if is_same_bytes => problems.push(wrong_format()),
+        Ok(Comparison::NotComparable) => report(Finding::NotCompared(object)),
+        Ok(Comparison::Different(wrong)) => problems.push(Problem::Attribute {
+            object,
+            tag: tags::PIXEL_DATA,
+            wrong,
+        }),
+        Err(source) => problems.push(Problem::Unreadable {
+            object,
+            error: Error::DecodePixels { source },
+        }),
     }
     problems
 }
@@ -332,21 +369,6 @@ fn original_values(got: &InMemDicomObject, tag: Tag) -> Vec<String> {
         .flat_map(|change| items(change, tags::MODIFIED_ATTRIBUTES_SEQUENCE))
         .filter_map(|original| text(&original, tag))
         .collect()
-}
-
-/// Whether uncompressed pixels are as large as the other attributes say.
-fn has_all_pixels(image: &InMemDicomObject) -> bool {
-    let number = |tag| image.get(tag)?.to_int::<usize>().ok();
-    let size = || {
-        let pixels = number(tags::ROWS)? * number(tags::COLUMNS)?;
-        let samples = pixels * number(tags::SAMPLES_PER_PIXEL)?;
-        let frames = number(tags::NUMBER_OF_FRAMES).unwrap_or(1);
-        Some((samples * frames * number(tags::BITS_ALLOCATED)?).div_ceil(8))
-    };
-    let pixels = image.get(tags::PIXEL_DATA);
-    let got = pixels.and_then(|element| Some(element.value().primitive()?.to_bytes().len()));
-    // There may be a byte of padding.
-    got.is_some() && got == size().map(|size| size.next_multiple_of(2))
 }
 
 /// Compares every attribute. VRs may differ, because an image in Implicit VR has none, so
@@ -380,7 +402,7 @@ fn wrong_value(object: &Name, sent: &InMemElement, got: &InMemElement) -> Option
     let wrong = match (sent.value(), got.value()) {
         (Value::Primitive(sent_value), Value::Primitive(got_value)) => match sent.vr() {
             VR::OB | VR::OD | VR::OF | VR::OL | VR::OV | VR::OW | VR::UN => {
-                wrong_bytes(&sent_value.to_bytes(), &got_value.to_bytes())?
+                Wrong::bytes(&sent_value.to_bytes(), &got_value.to_bytes())?
             }
             _ => {
                 let (expected, got) = (trimmed(sent_value), trimmed(got_value));
@@ -414,17 +436,5 @@ fn wrong_value(object: &Name, sent: &InMemElement, got: &InMemElement) -> Option
         object: object.clone(),
         tag,
         wrong,
-    })
-}
-
-fn wrong_bytes(sent: &[u8], got: &[u8]) -> Option<Wrong> {
-    if sent == got {
-        return None;
-    }
-    let same = sent.iter().zip(got).take_while(|(a, b)| a == b).count();
-    Some(Wrong::Bytes {
-        from: same + 1,
-        expected_length: sent.len(),
-        length: got.len(),
     })
 }

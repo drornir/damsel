@@ -30,9 +30,9 @@ pub enum Finding {
     Answered,
     Wrong(Difference),
     Accepted(Accepted),
-    /// This image came back without its compression. The PACS is free to do that. Of the
-    /// pixels, only the size is checked.
-    Decompressed(Name),
+    /// This image came back in another format, and we can't tell whether the pixels are still
+    /// the same. The PACS is free to do that.
+    NotCompared(Name),
 }
 
 /// Something that the PACS got wrong.
@@ -168,6 +168,21 @@ pub enum Wrong {
         expected_length: usize,
         length: usize,
     },
+}
+
+impl Wrong {
+    /// How they differ, if they do.
+    pub fn bytes(sent: &[u8], got: &[u8]) -> Option<Self> {
+        if sent == got {
+            return None;
+        }
+        let same = sent.iter().zip(got).take_while(|(a, b)| a == b).count();
+        Some(Self::Bytes {
+            from: same + 1,
+            expected_length: sent.len(),
+            length: got.len(),
+        })
+    }
 }
 
 impl fmt::Display for Wrong {

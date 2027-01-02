@@ -160,9 +160,10 @@ pub struct Numbers {
     pub with_warning: Vec<Warned>,
     /// What the PACS may turn down, so these images weren't sent.
     pub not_accepted: Vec<NotAccepted>,
-    /// Images that came back without the compression we sent them in, so that their
-    /// pixels couldn't be compared.
-    pub decompressed: Option<usize>,
+    /// Images that came back in another format, so that their pixels couldn't be compared.
+    /// The old name is from when that was so for every other format.
+    #[serde(alias = "decompressed")]
+    pub not_compared: Option<usize>,
     /// Confirmed images that the PACS doesn't send back.
     pub lost: Option<usize>,
     /// Images that came back different.
