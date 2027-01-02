@@ -1,7 +1,8 @@
 //! Checks the network protocol byte by byte: sends what `docs/dev/dimse/` allows and what it
 //! forbids, and looks at how the PACS takes it and at every byte that it sends.
 //!
-//! This doesn't look at the contents of images, which the other checks do.
+//! This hardly looks at the contents of images, which the other checks do. The images that single
+//! cases send aren't in the counts.
 
 pub mod accepted;
 mod answers;
@@ -9,10 +10,16 @@ pub mod bytes;
 mod cases;
 mod connection;
 pub mod inspect;
+mod messages;
 mod offers;
 mod order;
 
-use std::{io, net::TcpStream, thread, time::Duration};
+use std::{
+    io,
+    net::TcpStream,
+    thread,
+    time::{Duration, Instant},
+};
 
 use dicom_dictionary_std::tags;
 use snafu::{OptionExt, ResultExt};
@@ -21,7 +28,7 @@ use crate::{
     charset::text,
     compare::{Action, Difference, Doing, Finding, Problem},
     error::{Error, ProtocolSnafu, RawConnectionSnafu},
-    find::{Level, Query},
+    find::{Level, Query, find},
     output::Output,
     pacs::{Accepted as AcceptedDifference, AcceptedKind, Pacs},
     receive::Receiver,
@@ -35,8 +42,9 @@ use bytes::{
 };
 pub use cases::Ending;
 use cases::{Case, Then, cases, long_echo};
-use connection::Connection;
+use connection::{Connection, PATIENCE};
 pub use inspect::Rule;
+use inspect::is_pending;
 
 /// What came of a case.
 struct Tried {
@@ -47,6 +55,9 @@ struct Tried {
 
 /// Long enough for the PACS to see that there is only one byte so far.
 const PAUSE: Duration = Duration::from_millis(200);
+
+/// How long an image that must not be there has to show up, if the PACS stored it all the same.
+const SHOWS_UP: Duration = Duration::from_millis(if cfg!(test) { 100 } else { 1000 });
 
 /// Width and height of the image that the PACS sends us. It needs several PDUs.
 const IMAGE_SIZE: u16 = 64;
@@ -60,7 +71,8 @@ pub fn check(pacs: &Pacs, receiver: &Receiver, output: &mut Output) -> Result<()
     // One after the other. Cases that the PACS never answers can keep it from answering
     // others at the same time.
     for case in cases(pacs) {
-        let tried = try_one(pacs, &case).context(failed())?;
+        let mut tried = try_one(pacs, &case).context(failed())?;
+        tried.ending = look(pacs, &case, tried.ending)?;
         output.replied();
         report(
             pacs,
@@ -185,6 +197,39 @@ fn try_one(pacs: &Pacs, case: &Case) -> io::Result<Tried> {
     })
 }
 
+/// Looks for the image of a case that is about that, and says what that makes of its ending.
+fn look(pacs: &Pacs, case: &Case, ending: Ending) -> Result<Ending, Error> {
+    let (study, otherwise) = match (&case.then, ending) {
+        (Then::Refused(_, study), Ending::Failed(_)) => (study, ending),
+        (Then::Breaks(_, study), Ending::Missing) => (study, ending),
+        _ => return Ok(ending),
+    };
+    let query = Query {
+        name: "the study of a case".to_owned(),
+        level: Level::Study,
+        keys: vec![(tags::STUDY_INSTANCE_UID, study.clone())],
+        charset: None,
+    };
+    let started = Instant::now();
+    let patience = match case.expected {
+        Ending::Stored => PATIENCE,
+        _ => SHOWS_UP,
+    };
+    loop {
+        let found = find(pacs, &query)?;
+        if !found.answers.is_empty() {
+            return Ok(Ending::Stored);
+        }
+        if found.status != 0 {
+            return Ok(Ending::Failed(found.status));
+        }
+        if started.elapsed() >= patience {
+            return Ok(otherwise);
+        }
+        thread::sleep(PAUSE);
+    }
+}
+
 fn talk(connection: &mut Connection, case: &Case) -> Result<Ending, Ending> {
     let send = |connection: &mut Connection, bytes: &[u8]| {
         let length = if case.is_slow { 1 } else { bytes.len() };
@@ -224,12 +269,32 @@ fn talk(connection: &mut Connection, case: &Case) -> Result<Ending, Ending> {
         _ => {}
     }
     match &case.then {
-        Then::Send(bytes) | Then::Afterwards(bytes, _) => send(connection, bytes),
-        // Without a maximum, nothing is too long.
+        Then::Send(bytes) | Then::Afterwards(bytes, _) | Then::Refused(bytes, _) => {
+            connection.inspector.sent(bytes);
+            send(connection, bytes);
+        }
+        Then::Halves(first, second) => {
+            connection.inspector.sent(&[&first[..], second].concat());
+            send(connection, first);
+            connection.stays_open()?;
+            send(connection, second);
+        }
+        Then::Breaks(bytes, _) => {
+            send(connection, bytes);
+            // Until we have looked.
+            return Ok(Ending::Missing);
+        }
         Then::Look(_) => {}
-        Then::TooLong => send(connection, &long_echo(accepted.maximum.saturating_add(2))),
+        Then::TooLong => {
+            // Without a maximum, nothing is too long.
+            let echo = long_echo(accepted.maximum.saturating_add(2));
+            connection.inspector.sent(&echo);
+            send(connection, &echo);
+        }
     }
-    let mut has_answer = false;
+    // If we can't read our own request, it is one all the same.
+    let needed = connection.inspector.open.len().max(1);
+    let mut answers = 0;
     let mut has_asked = false;
     loop {
         let pdu_ = connection.read()?;
@@ -237,17 +302,18 @@ fn talk(connection: &mut Connection, case: &Case) -> Result<Ending, Ending> {
             DATA => {
                 for message in connection.inspector.data(&pdu_) {
                     match number(&message.command, 0x0900) {
-                        Some(0) => has_answer = true,
+                        Some(0) => answers += 1,
+                        Some(status) if is_pending(status) => {}
                         Some(status) => return Err(Ending::Failed(status)),
                         None => return Err(Ending::Nonsense),
                     }
                 }
-                if has_answer && !has_asked {
+                if answers >= needed && !has_asked {
                     has_asked = true;
                     send(connection, &pdu(RELEASE, &[0; 4]));
                 }
             }
-            RELEASED if has_answer => {
+            RELEASED if answers >= needed => {
                 return match &case.then {
                     Then::Afterwards(_, bytes) => after_release(connection, bytes, case.expected),
                     _ => Ok(Ending::Works),

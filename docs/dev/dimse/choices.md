@@ -113,6 +113,12 @@ does with every forbidden PDU is in
 | DCMTK | Refuses images in a transfer syntax that it doesn't take with result 3 instead of 4, and leaves the name out of every refusal |
 | dcm4chee | Answers the options of an association request, such as the asynchronous operations window |
 | All three | As requester, go on if the answer has another application context, where an A-ABORT is due |
+| All three | Say success to a different image with a UID that they already have. dcm4chee and `dcmqrscp` replace the first one with it, Orthanc keeps the first |
+| All three | Abort if they don't know an operation, and take a Message ID of 4 bytes |
+| DCMTK | Aborts if a required element other than the Group Length is missing in a command, or if a C-ECHO or C-CANCEL has a dataset |
+| dcm4chee | Stores an image even if its dataset and its command name different ones |
+| dcm4chee | Announces a dataset with 0x0000 instead of 0x0001 |
+| All three | Store an image in the context of a C-ECHO. If the SOP class in the command isn't that of the context, dcm4chee stores it too, and DCMTK answers A900 instead of 0122 |
 | Orthanc, `dcmqrscp` | Accept Explicit VR Big Endian, even where Implicit VR Little Endian is offered too. dcm4chee refuses it |
 | All three | Refuse SOP classes that they don't know, as they are set up here |
 | `dcmqrscp` | Answers a search with unsupported optional keys with FF00, where FF01 is due |

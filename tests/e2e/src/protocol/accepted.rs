@@ -5,11 +5,11 @@
 
 use super::{
     Ending::{
-        self, Aborted, Closed, NoContexts, Refused, Rejected, Released, Silent, Takes, TakesAll,
-        Works,
+        self, Aborted, Closed, Failed, NoContexts, Refused, Rejected, Released, Silent, Takes,
+        TakesAll, Works,
     },
     Rule,
-    inspect::{COPIED, EVEN, OPTIONS, REFUSED_SYNTAX, RESERVED},
+    inspect::{COPIED, COPIED_UIDS, DATASET_TYPE, EVEN, OPTIONS, REFUSED_SYNTAX, RESERVED},
 };
 use crate::pacs::PacsName;
 
@@ -74,6 +74,28 @@ pub fn endings(name: PacsName) -> &'static [(&'static str, Ending)] {
             ("videos", Refused(4)),
             ("images in Deflated Image Frame", Refused(4)),
             ("gets another application context", Works),
+            ("an element that runs past the end of its command", Closed),
+            ("a Message ID of 4 bytes", Works),
+            ("a command without a Message ID", Works),
+            ("a C-ECHO without a SOP class", Failed(0x0212)),
+            ("a C-ECHO that doesn't say if it has a dataset", Silent),
+            ("an unknown operation", Aborted(0, 0)),
+            ("an unknown operation with a dataset", Aborted(0, 0)),
+            ("a C-CANCEL with a dataset", Aborted(2, 5)),
+            ("a C-STORE that says it has no dataset", Failed(0x0110)),
+            ("an image in a context for C-ECHO", Works),
+            (
+                "an image with another SOP class than that of its context",
+                Works,
+            ),
+            ("a wrong SOP class, and half a dataset for a while", Works),
+            (
+                "an image without a SOP class in its command",
+                Failed(0x0212),
+            ),
+            ("an image with another instance UID in its dataset", Works),
+            ("an image with another SOP class in its dataset", Works),
+            ("two different images with the same UID", Works),
         ],
         PacsName::Orthanc => &[
             ("an unknown PDU instead of a request", Closed),
@@ -147,6 +169,41 @@ pub fn endings(name: PacsName) -> &'static [(&'static str, Ending)] {
             ("videos", Refused(3)),
             ("images in Deflated Image Frame", Refused(3)),
             ("gets another application context", Works),
+            ("a Message ID of 4 bytes", Works),
+            ("a C-ECHO without a SOP class", Aborted(0, 0)),
+            (
+                "a C-ECHO that doesn't say if it has a dataset",
+                Aborted(0, 0),
+            ),
+            ("an unknown operation", Aborted(0, 0)),
+            ("a C-ECHO with the SOP class of images", Works),
+            ("an answer that nobody asked for", Silent),
+            ("a C-ECHO in a context for images", Works),
+            ("a C-ECHO with a dataset", Aborted(0, 0)),
+            ("an unknown operation with a dataset", Aborted(0, 0)),
+            ("a C-CANCEL with a dataset", Aborted(0, 0)),
+            ("a C-STORE that says it has no dataset", Aborted(0, 0)),
+            ("an image in a context for C-ECHO", Works),
+            (
+                "an image with another SOP class than that of its context",
+                Failed(0xA900),
+            ),
+            (
+                "a wrong SOP class, and half a dataset for a while",
+                Failed(0xA900),
+            ),
+            ("an image without a SOP class in its command", Aborted(0, 0)),
+            ("an image without a priority", Aborted(0, 0)),
+            (
+                "an image that doesn't say if it has a dataset",
+                Aborted(0, 0),
+            ),
+            (
+                "an image without an instance UID in its command",
+                Aborted(0, 0),
+            ),
+            ("two different images with the same UID", Works),
+            ("gets a confirmation for another Message ID", Works),
         ],
         PacsName::Dcmqrscp => &[
             ("an unknown PDU instead of a request", Closed),
@@ -242,6 +299,40 @@ pub fn endings(name: PacsName) -> &'static [(&'static str, Ending)] {
             ("images in RLE", Refused(3)),
             ("images in Deflated Image Frame", Refused(3)),
             ("gets another application context", Works),
+            ("a Message ID of 4 bytes", Works),
+            ("a C-ECHO without a SOP class", Aborted(0, 0)),
+            (
+                "a C-ECHO that doesn't say if it has a dataset",
+                Aborted(0, 0),
+            ),
+            ("an unknown operation", Aborted(0, 0)),
+            ("a C-ECHO with the SOP class of images", Works),
+            ("a C-ECHO in a context for images", Works),
+            ("a C-ECHO with a dataset", Aborted(0, 0)),
+            ("an unknown operation with a dataset", Aborted(0, 0)),
+            ("a C-CANCEL with a dataset", Aborted(0, 0)),
+            ("a C-STORE that says it has no dataset", Aborted(0, 0)),
+            ("an image in a context for C-ECHO", Works),
+            (
+                "an image with another SOP class than that of its context",
+                Failed(0xA900),
+            ),
+            (
+                "a wrong SOP class, and half a dataset for a while",
+                Failed(0xA900),
+            ),
+            ("an image without a SOP class in its command", Aborted(0, 0)),
+            ("an image without a priority", Aborted(0, 0)),
+            (
+                "an image that doesn't say if it has a dataset",
+                Aborted(0, 0),
+            ),
+            (
+                "an image without an instance UID in its command",
+                Aborted(0, 0),
+            ),
+            ("two different images with the same UID", Works),
+            ("gets a confirmation for another Message ID", Works),
         ],
     }
 }
@@ -249,7 +340,7 @@ pub fn endings(name: PacsName) -> &'static [(&'static str, Ending)] {
 /// The rules for what one sends that it breaks.
 pub fn broken_rules(name: PacsName) -> &'static [Rule] {
     match name {
-        PacsName::Dcm4chee => &[COPIED, EVEN, OPTIONS],
+        PacsName::Dcm4chee => &[COPIED, EVEN, OPTIONS, DATASET_TYPE, COPIED_UIDS],
         PacsName::Orthanc | PacsName::Dcmqrscp => &[COPIED, RESERVED, REFUSED_SYNTAX],
     }
 }

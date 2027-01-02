@@ -1,4 +1,4 @@
-//! Checks every byte that the PACS sends against `docs/dev/dimse/pdus.md`.
+//! Checks every byte that the PACS sends against `docs/dev/dimse/`.
 
 use std::collections::BTreeSet;
 
@@ -6,7 +6,7 @@ use super::bytes::{
     ABORT, ABSTRACT_SYNTAX, ACCEPT, ANSWERED, APPLICATION_CONTEXT, ASYNCHRONOUS, CLASS_UID,
     COMMAND, DATA, EXTENDED, HEADER, IDENTITY, IDENTITY_ANSWER, ITEMS, Item, LAST, MAXIMUM_LENGTH,
     OFFERED, REJECT, RELEASE, RELEASED, REQUEST, ROLES, TRANSFER_SYNTAX, USER_INFORMATION,
-    VERSION_NAME, items, number, pdvs, trimmed,
+    VERSION_NAME, elements, items, number, pdvs, trimmed, value,
 };
 
 /// A rule about what one side sends.
@@ -113,6 +113,97 @@ pub const NAME: Rule = rule(
     "sent an implementation version name that is empty or too long",
 );
 
+pub const READABLE: Rule = rule("DIMSE-MSG-001", "sent a command that can't be read");
+pub const ELEMENT_ORDER: Rule = rule(
+    "DIMSE-MSG-002",
+    "sent the elements of a command in the wrong order, or one twice",
+);
+pub const EVEN_VALUES: Rule = rule(
+    "DIMSE-MSG-004",
+    "sent a value with an odd length in a command",
+);
+pub const GROUP_LENGTH: Rule = rule(
+    "DIMSE-MSG-005",
+    "sent a command without its length, or with a wrong one",
+);
+pub const NO_DATASET: Rule = rule(
+    "DIMSE-MSG-010",
+    "sent a dataset after it said that there is none",
+);
+pub const DATASET_TYPE: Rule = rule(
+    "DIMSE-MSG-011",
+    "announced a dataset with something else than 0x0001",
+);
+pub const COMMENT: Rule = rule(
+    "DIMSE-MSG-013",
+    "sent an Error Comment that is too long or not ASCII",
+);
+pub const ONCE: Rule = rule("DIMSE-MSG-014", "answered a request twice");
+pub const SAME_REQUEST: Rule = rule(
+    "DIMSE-MSG-015",
+    "answered with another Message ID, context or operation than that of the request",
+);
+pub const COPIED_UIDS: Rule = rule(
+    "DIMSE-MSG-016",
+    "didn't copy the SOP class and instance UID of the request into its answer",
+);
+pub const STATUS: Rule = rule(
+    "DIMSE-MSG-030",
+    "answered with a status that isn't in our table",
+);
+pub const FILE_ELEMENTS: Rule = rule(
+    "DIMSE-MSG-042",
+    "sent elements in a dataset that belong to files only",
+);
+pub const ELEMENTS: Rule = rule(
+    "DIMSE-MSG-081",
+    "left out an element of a command, or sent one that has no place there",
+);
+
+/// What every answer has to have.
+const ANSWER: &[u16] = &[0x0000, 0x0100, 0x0120, 0x0800, 0x0900];
+
+/// The elements that a command has to have, and the others that it may have. `None` if it may
+/// have any.
+fn elements_of(field: u16) -> (&'static [u16], Option<&'static [u16]>) {
+    match field {
+        0x0001 => (
+            &[0x0000, 0x0002, 0x0100, 0x0110, 0x0700, 0x0800, 0x1000],
+            Some(&[0x1030, 0x1031]),
+        ),
+        0x8001 => (ANSWER, Some(&[0x0002, 0x0901, 0x0902, 0x1000])),
+        0x8020 | 0x8030 => (ANSWER, Some(&[0x0002, 0x0901, 0x0902])),
+        0x8021 => (
+            ANSWER,
+            Some(&[0x0002, 0x0901, 0x0902, 0x1020, 0x1021, 0x1022, 0x1023]),
+        ),
+        // Operations that we don't have.
+        0x8000.. => (ANSWER, None),
+        _ => (&[], None),
+    }
+}
+
+/// Whether the table of statuses has this one for answers with this Command Field.
+fn is_in_table(field: u16, status: u16) -> bool {
+    match status {
+        0x0000 | 0x0122 | 0x0210 => true,
+        0x0211 => !matches!(field, 0x8001 | 0x8020 | 0x8021 | 0x8030),
+        0x0124 => field != 0x8030,
+        0xA700 => matches!(field, 0x8001 | 0x8020),
+        0xA701 | 0xA702 | 0xA801 | 0xB000 => field == 0x8021,
+        0xA900 | 0xC000 => matches!(field, 0x8001 | 0x8020 | 0x8021),
+        0xC001 => field == 0x8001,
+        0xFF00 | 0xFE00 => matches!(field, 0x8020 | 0x8021),
+        0xFF01 => field == 0x8020,
+        _ => false,
+    }
+}
+
+/// Whether more answers follow one with this status.
+pub fn is_pending(status: u16) -> bool {
+    matches!(status, 0xFF00 | 0xFF01)
+}
+
 #[cfg(test)]
 pub const RULES: &[Rule] = &[
     LENGTHS,
@@ -146,6 +237,19 @@ pub const RULES: &[Rule] = &[
     OPTIONS,
     UNASKED,
     NAME,
+    READABLE,
+    ELEMENT_ORDER,
+    EVEN_VALUES,
+    GROUP_LENGTH,
+    NO_DATASET,
+    DATASET_TYPE,
+    COMMENT,
+    ONCE,
+    SAME_REQUEST,
+    COPIED_UIDS,
+    STATUS,
+    FILE_ELEMENTS,
+    ELEMENTS,
 ];
 
 /// A command, with its dataset if it has one.
@@ -167,6 +271,10 @@ pub struct Inspector {
     is_leaving: bool,
     /// The IDs of the accepted contexts, once there is an answer.
     pub accepted: Option<Vec<u8>>,
+    /// Our requests that have no final answer yet.
+    pub open: Vec<Message>,
+    /// Whether its last message said that it has no dataset.
+    had_no_dataset: bool,
 }
 
 /// A presentation context with the names in it.
@@ -212,6 +320,8 @@ impl Inspector {
             part: None,
             is_leaving: false,
             accepted: None,
+            open: Vec::new(),
+            had_no_dataset: false,
         }
     }
 
@@ -411,7 +521,9 @@ impl Inspector {
                 (message, false)
             });
             self.check(pdv.context == message.context, ONE_CONTEXT);
-            self.check(is_command != has_command, PIECE_ORDER);
+            let is_extra = !is_command && !has_command && self.had_no_dataset;
+            self.check(!is_extra, NO_DATASET);
+            self.check(is_command != has_command || is_extra, PIECE_ORDER);
             let part = match is_command {
                 true => &mut message.command,
                 false => &mut message.dataset,
@@ -420,7 +532,7 @@ impl Inspector {
             let is_last = pdv.control & LAST != 0;
             if is_command {
                 // The command says by itself how long it is.
-                let length = super::bytes::value(&message.command, 0);
+                let length = value(&message.command, 0);
                 let length = length.and_then(|it| Some(u32::from_le_bytes(it.try_into().ok()?)));
                 let is_whole = length.is_some_and(|length| {
                     u32::try_from(message.command.len()).is_ok_and(|it| it == length + 12)
@@ -429,12 +541,111 @@ impl Inspector {
             }
             let has_dataset = number(&message.command, 0x0800).is_some_and(|kind| kind != 0x0101);
             if is_last && !(is_command && has_dataset) {
+                self.had_no_dataset = is_command;
+                self.message(&message);
                 complete.push(message);
             } else {
                 self.part = Some((message, has_command || is_last));
             }
         }
         complete
+    }
+
+    /// Checks the contents of a complete message.
+    fn message(&mut self, message: &Message) {
+        let command = &message.command;
+        if command.is_empty() {
+            return;
+        }
+        let first = elements(&message.dataset).and_then(|it| Some(it.first()?.0.0));
+        self.check(first != Some(0x0002), FILE_ELEMENTS);
+        let elements = elements(command).filter(|it| it.iter().all(|((group, _), _)| *group == 0));
+        self.check(elements.is_some(), READABLE);
+        let Some(elements) = elements else { return };
+        let numbers = Vec::from_iter(elements.iter().map(|((_, number), _)| *number));
+        self.check(numbers.is_sorted_by(|one, next| one < next), ELEMENT_ORDER);
+        let is_even = |(_, value): &(_, &[u8])| value.len().is_multiple_of(2);
+        self.check(elements.iter().all(is_even), EVEN_VALUES);
+        let length = u32::try_from(command.len()).unwrap_or(u32::MAX);
+        let length = length.saturating_sub(12).to_le_bytes();
+        self.check(elements[0] == ((0, 0), &length[..]), GROUP_LENGTH);
+        let kind = number(command, 0x0800);
+        self.check(matches!(kind, None | Some(0x0001 | 0x0101)), DATASET_TYPE);
+        let comment = value(command, 0x0902).unwrap_or_default();
+        let is_short = comment.trim_ascii_end().len() <= 64;
+        self.check(is_short && comment.is_ascii(), COMMENT);
+
+        let Some(field) = number(command, 0x0100) else {
+            return self.check(false, ELEMENTS);
+        };
+        let (required, others) = elements_of(field);
+        let may_be_there = |number: &u16| {
+            required.contains(number) || others.is_none_or(|others| others.contains(number))
+        };
+        let has_all = required.iter().all(|it| numbers.contains(it));
+        self.check(has_all && numbers.iter().all(may_be_there), ELEMENTS);
+        if field & 0x8000 != 0 {
+            self.answer_to(message, field);
+        }
+    }
+
+    /// Checks an answer against the requests that are open.
+    fn answer_to(&mut self, answer: &Message, field: u16) {
+        let id = number(&answer.command, 0x0120);
+        let request = self.open.iter().position(|request| {
+            request.context == answer.context
+                && number(&request.command, 0x0110) == id
+                && number(&request.command, 0x0100) == Some(field & 0x7FFF)
+        });
+        let status = number(&answer.command, 0x0900).unwrap_or_default();
+        self.check(is_in_table(field, status), STATUS);
+        let Some(request) = request else {
+            return self.check(
+                false,
+                if self.open.is_empty() {
+                    ONCE
+                } else {
+                    SAME_REQUEST
+                },
+            );
+        };
+        let asked = &self.open[request].command;
+        let is_copied = [0x0002, 0x1000].iter().all(|&uid| {
+            let asked = value(asked, uid).map(trimmed);
+            asked.is_none() || value(&answer.command, uid).map(trimmed) == asked
+        });
+        self.check(is_copied, COPIED_UIDS);
+        if !is_pending(status) {
+            self.open.remove(request);
+        }
+    }
+
+    /// Takes what we send, to know what it has to answer.
+    pub fn sent(&mut self, mut bytes: &[u8]) {
+        // It only puts our messages together. What is wrong with them is so on purpose.
+        let mut reader = Self::new(0);
+        while let Some((header, rest)) = bytes.split_first_chunk::<HEADER>() {
+            let length = u32::from_be_bytes([header[2], header[3], header[4], header[5]]);
+            let length = usize::try_from(length).unwrap_or(usize::MAX);
+            let Some((_, rest)) = rest.split_at_checked(length) else {
+                return;
+            };
+            if header[0] == DATA {
+                let messages = reader.data(&bytes[..HEADER + length]);
+                // A C-CANCEL gets no answer.
+                let is_request = |it: &Message| {
+                    number(&it.command, 0x0100).is_some_and(|it| it & 0x8000 == 0 && it != 0x0FFF)
+                };
+                self.open.extend(messages.into_iter().filter(is_request));
+            }
+            bytes = rest;
+        }
+    }
+
+    /// The message that isn't complete yet, once its command is.
+    pub fn begun(&self) -> Option<&Message> {
+        let (message, has_command) = self.part.as_ref()?;
+        has_command.then_some(message)
     }
 
     /// Whether a message has begun, but isn't complete.
