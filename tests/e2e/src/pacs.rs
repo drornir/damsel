@@ -37,6 +37,8 @@ pub struct Pacs {
     pub addr: String,
     pub called_ae: String,
     pub calling_ae: String,
+    /// As host:port, where we take the images that we ask it to send.
+    pub listen: String,
     /// Accepted difference: optional C-FIND keys that the PACS ignores when matching,
     /// and leaves out of its answers. DICOM PS3.4, C.2.2.1.3 allows that, for optional
     /// keys only.
@@ -155,16 +157,18 @@ impl AcceptedKind {
 impl Pacs {
     /// The PACS as it runs from `tests/e2e/other-pacs`.
     pub fn profile(name: PacsName) -> Self {
-        let (addr, called_ae) = match name {
-            PacsName::Dcm4chee => ("127.0.0.1:11112", "DCM4CHEE"),
-            PacsName::Orthanc => ("127.0.0.1:4242", "ORTHANC"),
-            PacsName::Dcmqrscp => ("127.0.0.1:11113", "DCMQRSCP"),
+        // Each sends to another port, so that several can be checked at once.
+        let (addr, called_ae, listen) = match name {
+            PacsName::Dcm4chee => ("127.0.0.1:11112", "DCM4CHEE", "127.0.0.1:11190"),
+            PacsName::Orthanc => ("127.0.0.1:4242", "ORTHANC", "127.0.0.1:11191"),
+            PacsName::Dcmqrscp => ("127.0.0.1:11113", "DCMQRSCP", "127.0.0.1:11192"),
         };
         Self {
             name,
             addr: addr.to_owned(),
             called_ae: called_ae.to_owned(),
             calling_ae: "DAMSEL_E2E".to_owned(),
+            listen: listen.to_owned(),
             unknown_matches: match name {
                 PacsName::Dcm4chee | PacsName::Orthanc | PacsName::Dcmqrscp => false,
             },

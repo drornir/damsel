@@ -16,7 +16,7 @@ services:
       # SELF is for the healthcheck.
       ORTHANC__DICOM_MODALITIES: >-
         {
-          "DAMSEL_E2E": ["DAMSEL_E2E", "host.docker.internal", 11190],
+          "DAMSEL_E2E": ["DAMSEL_E2E", "host.docker.internal", 11191],
           "SELF": ["ORTHANC", "localhost", 4242]
         }
     ports:
