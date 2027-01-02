@@ -15,7 +15,8 @@ under `exceptions`, such as CC0, which grants no patent rights.
 
 - No GPL or AGPL crate or library linked into our binaries.
 - No copying or translating GPL code.
-- Don't read GPL source while writing Damsel code. Work from the DICOM standard.
+- Don't read GPL source while writing Damsel code. The DICOM standard and code under MIT or
+  Apache-2.0 are fine. Code copied from there keeps its copyright notice.
 - Running GPL programs as separate processes or containers is fine.
 
 ## The DICOM standard

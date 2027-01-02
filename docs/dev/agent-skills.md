@@ -149,7 +149,8 @@ below add to it.
 
 ## Other agent files
 
-- No `AGENTS.md` or `CLAUDE.md`. Today's models do fine with skills and `docs/dev/`.
+- `AGENTS.md` holds only what an agent must know before it opens anything else. The rest goes in
+  skills and `docs/dev/`.
 - Hook scripts go in `.agents/hooks`.
 
 ## Vendored skills
