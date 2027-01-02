@@ -13,6 +13,8 @@ doesn't count.
 
 - `mise run check` passes on the code being merged. There is no CI, so nothing else
   runs it.
+- Every new or changed test and check was [seen failing](../../../docs/dev/testing.md)
+  on a fault it should catch. The description says what they don't cover.
 - The description links a [Linear ticket](../../../docs/dev/linear.md). Create one
   if none fits.
 - `skill-gardener` and `docs-dev-gardener` ran over the change and what you
