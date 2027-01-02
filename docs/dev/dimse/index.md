@@ -9,14 +9,14 @@ What `crates/dimse` gets built from. None of it is built yet.
 DIMSE (DICOM Message Service Element) is how scanners, workstations and PACSs send
 each other images and searches over TCP. DICOM is the standard for medical images.
 
-| Page                                | What it answers                                   |
-| ----------------------------------- | ------------------------------------------------- |
-| [PDUs](dimse-pdus.md)               | Which bytes go over the wire                      |
-| [Connection](dimse-connection.md)   | Who may say what when, and how a connection ends  |
-| [Negotiation](dimse-negotiation.md) | What both sides agree on before the first message |
-| [Messages](dimse-messages.md)       | Storing, searching, moving, and their answers     |
-| [Open choices](dimse-choices.md)    | Limits, timeouts, and how real systems behave     |
-| [Examples](dimse-examples.md)       | Real messages, byte by byte, to test against      |
+| Page                          | What it answers                                   |
+| ----------------------------- | ------------------------------------------------- |
+| [PDUs](pdus.md)               | Which bytes go over the wire                      |
+| [Connection](connection.md)   | Who may say what when, and how a connection ends  |
+| [Negotiation](negotiation.md) | What both sides agree on before the first message |
+| [Messages](messages.md)       | Storing, searching, moving, and their answers     |
+| [Open choices](choices.md)    | Limits, timeouts, and how real systems behave     |
+| [Examples](examples.md)       | Real messages, byte by byte, to test against      |
 
 ## One image, from connect to close
 
@@ -67,7 +67,7 @@ plays both roles.
 | **Presentation context** | One abstract syntax with the transfer syntax agreed for it. Every PDV says which one it belongs to. |
 | **Identifier** | The dataset of a C-FIND or C-MOVE: what to look for, or what was found. |
 
-"Event", "state" and "action" are explained in [Connection](dimse-connection.md).
+"Event", "state" and "action" are explained in [Connection](connection.md).
 
 ## Four layers
 
@@ -117,9 +117,9 @@ this was written from edition **2026e**. The parts we need are
 | **C-GET** | Like C-MOVE, but the images come back on the same connection. Needs role selection. |
 | **N- services** | N-CREATE, N-SET, N-GET, N-ACTION, N-DELETE and N-EVENT-REPORT. Used for storage commitment, printing and procedure steps. |
 | **Modality worklist**, **procedure steps** | What a scanner should do next, and what it did. That is for the system that plans the work. |
-| **How a search matches** | C-FIND's wildcards, ranges and keys (PS3.4 C.2.2.2 and C.6) need a page of their own. This spec only covers its messages. See also [where we differ](dicom-differences.md). |
+| **How a search matches** | C-FIND's wildcards, ranges and keys (PS3.4 C.2.2.2 and C.6) need a page of their own. This spec only covers its messages. See also [where we differ](../dicom-differences.md). |
 | **Several requests at once** | The asynchronous operations window. One at a time is the default that everyone supports. |
 | **Extended negotiation** | Lets a searcher skip levels or ask for fuzzy names. Without it, the plain rules hold. |
 | **User identity** | Names, passwords and tokens in the association request. |
-| **TLS** | Same bytes, inside TLS, normally on port 2762. [`apps/proxy`](../../README.md#layout) is to add it. The rules are in [PS3.15 B.12](https://dicom.nema.org/medical/dicom/current/output/chtml/part15/sect_B.12.html). |
+| **TLS** | Same bytes, inside TLS, normally on port 2762. [`apps/proxy`](../../../README.md#layout) is to add it. The rules are in [PS3.15 B.12](https://dicom.nema.org/medical/dicom/current/output/chtml/part15/sect_B.12.html). |
 | **DICOMweb** | The HTTP way to do the same. A separate protocol. |

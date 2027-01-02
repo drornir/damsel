@@ -6,7 +6,7 @@ last_updated: 2027-01-02
 
 Everything on the connection is a PDU: a type, a length and contents. Two of the seven
 types open an association with a list of **items**, and one carries all the data.
-Part of the [DICOM network protocol](dimse.md), which explains the words.
+Part of the [DICOM network protocol](index.md), which explains the words.
 
 Offsets start at 0. The standard counts from 1.
 
@@ -22,9 +22,9 @@ Offsets start at 0. The standard counts from 1.
 | DIMSE-PDU-006 | Items must be sent in increasing order of their type. For the sub-items of user information, some old systems rely on that. | PS3.8 9.3.1, 9.3.2.3 |
 | DIMSE-PDU-007 | The sub-items of user information must be accepted in any order. | PS3.8 9.3.2.3 |
 | DIMSE-PDU-008 | All other items must be accepted in any order too. | Damsel, proposed |
-| DIMSE-PDU-009 | A PDU of an unknown type must become event 19 of the [state table](dimse-connection.md#the-table). | PS3.8 9.2.3 |
+| DIMSE-PDU-009 | A PDU of an unknown type must become event 19 of the [state table](connection.md#the-table). | PS3.8 9.2.3 |
 | DIMSE-PDU-010 | A PDU that is invalid must become event 19 too. That means: a length that the tables below don't allow, an item that runs past the end of its parent or ends in the middle of a field, or a required item that is missing or there twice. | PS3.8 9.2.3, Damsel, proposed |
-| DIMSE-PDU-011 | The length of a PDU must be checked against the [limits](dimse-choices.md#limits) before reserving memory for it. | Damsel, proposed |
+| DIMSE-PDU-011 | The length of a PDU must be checked against the [limits](choices.md#limits) before reserving memory for it. | Damsel, proposed |
 | DIMSE-PDU-012 | A PDU must be accepted in any number of TCP reads, and several PDUs in one read. | Damsel, proposed |
 | DIMSE-PDU-013 | UIDs in PDUs must be sent without padding, unlike those in commands and datasets. | PS3.8 F.1, PS3.5 9.1 |
 | DIMSE-PDU-014 | NULs and spaces at the end of a UID must be dropped before comparing. dicom-rs does so as well. | Damsel, proposed |
@@ -53,10 +53,10 @@ DIMSE-PDU-010.
 | 0      | 1    | Type             | `0x01`                                      | another PDU                                                                |
 | 1      | 1    | Reserved         | 0                                           | ignore                                                                     |
 | 2      | 4    | Length           | at least 68                                 | invalid                                                                    |
-| 6      | 2    | Protocol version | a bit for each version: 1 is version 1      | only check bit 0. If it's 0, [reject](dimse-negotiation.md#when-to-reject) |
+| 6      | 2    | Protocol version | a bit for each version: 1 is version 1      | only check bit 0. If it's 0, [reject](negotiation.md#when-to-reject) |
 | 8      | 2    | Reserved         | 0                                           | ignore                                                                     |
-| 10     | 16   | Called AE title  | who the requester wants, padded with spaces | see [AE titles](dimse-negotiation.md#ae-titles)                            |
-| 26     | 16   | Calling AE title | who the requester is, padded with spaces    | see [AE titles](dimse-negotiation.md#ae-titles)                            |
+| 10     | 16   | Called AE title  | who the requester wants, padded with spaces | see [AE titles](negotiation.md#ae-titles)                            |
+| 26     | 16   | Calling AE title | who the requester is, padded with spaces    | see [AE titles](negotiation.md#ae-titles)                            |
 | 42     | 32   | Reserved         | 0                                           | ignore                                                                     |
 | 74     | rest | Items            | the [items](#items) below                   |                                                                            |
 
@@ -203,7 +203,7 @@ and PS3.7 D.3.3 for the sub-items of user information.
 | `0x58` | [User identity, asked](#user-identity-asked-0x58)                      | 0 or 1                   | never                       |
 | `0x59` | [User identity, answered](#user-identity-answered-0x59)                | never                    | 0 or 1, if it was asked for |
 
-What to do with their contents is in [Negotiation](dimse-negotiation.md). A missing
+What to do with their contents is in [Negotiation](negotiation.md). A missing
 `0x51` or `0x52` is the exception to DIMSE-PDU-010: see
 DIMSE-PDU-020 and DIMSE-NEG-036.
 
@@ -216,7 +216,7 @@ PS3.8 9.3.2.1, table 9-12.
 | 0      | 1    | Type     | `0x10`                  | another item                                  |
 | 1      | 1    | Reserved | 0                       | ignore                                        |
 | 2      | 2    | Length   | up to 64                | treat as an unknown name                      |
-| 4      | rest | Name     | `1.2.840.10008.3.1.1.1` | [reject](dimse-negotiation.md#when-to-reject) |
+| 4      | rest | Name     | `1.2.840.10008.3.1.1.1` | [reject](negotiation.md#when-to-reject) |
 
 ### Presentation context, offered (0x20)
 
@@ -417,11 +417,11 @@ up to 16,378 bytes of an image.
 | --- | --- | --- |
 | DIMSE-PDU-016 | The length field of a P-DATA-TF must never be higher than the maximum that the other side announced. | PS3.8 D.1 |
 | DIMSE-PDU-017 | A maximum of 0 must be read as "no maximum". | PS3.8 D.1 |
-| DIMSE-PDU-018 | Even then, Damsel must keep to its own [limit](dimse-choices.md#limits) for what it sends. | Damsel, proposed |
+| DIMSE-PDU-018 | Even then, Damsel must keep to its own [limit](choices.md#limits) for what it sends. | Damsel, proposed |
 | DIMSE-PDU-019 | A P-DATA-TF that is longer than the maximum we announced must be treated as invalid. | PS3.8 D.1 |
 | DIMSE-PDU-020 | If the other side announces no maximum, Damsel must act as if it said 16,384. The item is required, so this is a broken system, and 16,384 is small enough for any. | Damsel, proposed |
 | DIMSE-PDU-021 | A maximum of 1 to 7 must be refused: an acceptor rejects, a requester aborts. No PDV with data fits in it. | Damsel, proposed |
-| DIMSE-PDU-022 | The maximum must only be applied to P-DATA-TF. The other types have [limits](dimse-choices.md#limits) of their own. | PS3.8 D.1 |
+| DIMSE-PDU-022 | The maximum must only be applied to P-DATA-TF. The other types have [limits](choices.md#limits) of their own. | PS3.8 D.1 |
 
 ## Cutting messages into pieces
 

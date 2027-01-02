@@ -31,12 +31,13 @@ turned down, and [what we plan to do](sdlc.md) are in Linear.
 - **Leave out what goes stale by itself**: file lists, versions, anything the code
   or `--help` already answers.
 - **Only what is true now.** Plans and drafts stay in Linear until they are. The
-  exception is a specification that we build from, such as [DIMSE](dimse.md). It says
+  exception is a specification that we build from, such as [DIMSE](dimse/index.md). It says
   what isn't built yet.
 - **Cut as you add.** Adding feels safe and removing feels risky, so pages silt up.
 
 ## House rules
 
-- Pages are flat in `docs/dev/`, named after their topic.
+- Pages are named after their topic. A topic with several pages gets a folder, such as
+  [`dimse/`](dimse/index.md), whose homepage is `index.md`.
 - Each page starts with `last_updated` in the frontmatter. Update it when you change
   the page, or checked that it still holds.

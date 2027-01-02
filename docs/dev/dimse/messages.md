@@ -5,10 +5,10 @@ last_updated: 2027-01-02
 # DIMSE: messages
 
 What goes over an open association: C-ECHO, C-STORE, C-FIND, C-MOVE and C-CANCEL. Part
-of the [DICOM network protocol](dimse.md), which explains the words.
+of the [DICOM network protocol](index.md), which explains the words.
 
 A message is a command set, which may be followed by a dataset. Both go out cut into
-[PDVs](dimse-pdus.md#cutting-messages-into-pieces). A request gets one answer, or several
+[PDVs](pdus.md#cutting-messages-into-pieces). A request gets one answer, or several
 if it takes time: then all but the last have a status that says "pending".
 
 ## The command set
@@ -215,7 +215,7 @@ sequenceDiagram
     D->>W: C-FIND-RSP 0000, no identifier
 ```
 
-How the matching works isn't part of this spec. See [Left out](dimse.md#left-out-for-now).
+How the matching works isn't part of this spec. See [Left out](index.md#left-out-for-now).
 
 | ID | Requirement | From |
 | --- | --- | --- |

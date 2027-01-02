@@ -1,5 +1,5 @@
 /// The state machine that `crates/dimse` is to have, for one side of a connection. It is
-/// docs/dev/dimse-connection.md in Quint, and that page explains the states, events and
+/// docs/dev/dimse/connection.md in Quint, and that page explains the states, events and
 /// actions. `check.py` compares the two.
 module state_machine {
   /// Who opened the connection, and who took it.

@@ -5,8 +5,8 @@ last_updated: 2027-01-02
 # DIMSE: negotiation
 
 What the two sides agree on before the first message: names, presentation contexts and a
-few options. Part of the [DICOM network protocol](dimse.md), which explains the words.
-The bytes are in [PDUs](dimse-pdus.md#items).
+few options. Part of the [DICOM network protocol](index.md), which explains the words.
+The bytes are in [PDUs](pdus.md#items).
 
 There is one round. The requester offers, and the acceptor answers, with a smaller set or
 a no. To change anything, open a new association.
@@ -14,18 +14,18 @@ a no. To change anything, open a new association.
 ## When to reject
 
 Damsel checks a request in this order, and the first problem decides. The numbers are
-those of the [A-ASSOCIATE-RJ](dimse-pdus.md#a-associate-rj-0x03). They come from the
+those of the [A-ASSOCIATE-RJ](pdus.md#a-associate-rj-0x03). They come from the
 standard. Which to use when, and the order, are proposed.
 
 | Problem                                                          | Result | Source | Reason |
 | ---------------------------------------------------------------- | ------ | ------ | ------ |
 | Protocol version 1 isn't offered                                 | 1      | 2      | 2      |
 | Damsel is stopping                                               | 2      | 3      | 1      |
-| Too many [connections](dimse-choices.md#limits)                  | 2      | 3      | 2      |
+| Too many [connections](choices.md#limits)                  | 2      | 3      | 2      |
 | The application context isn't `1.2.840.10008.3.1.1.1`            | 1      | 1      | 2      |
 | The called AE title isn't ours                                   | 1      | 1      | 7      |
 | The calling AE title is unknown, and unknown ones aren't allowed | 1      | 1      | 3      |
-| The [maximum length](dimse-pdus.md#the-maximum-length) is 1 to 7 | 1      | 1      | 1      |
+| The [maximum length](pdus.md#the-maximum-length) is 1 to 7 | 1      | 1      | 1      |
 
 | ID | Requirement | From |
 | --- | --- | --- |
