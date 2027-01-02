@@ -23,7 +23,7 @@ Offsets start at 0. The standard counts from 1.
 | DIMSE-PDU-007 | The sub-items of user information must be accepted in any order. | PS3.8 9.3.2.3 |
 | DIMSE-PDU-008 | All other items must be accepted in any order too. | Damsel, proposed |
 | DIMSE-PDU-009 | A PDU of an unknown type must become the event `InvalidPdu` of the [state table](../../../tests/tla/dimse/state_machine.qnt). | PS3.8 9.2.3 |
-| DIMSE-PDU-010 | A PDU that is invalid must become `InvalidPdu` too. That means: a length that the tables below don't allow, an item that runs past the end of its parent or ends in the middle of a field, or a required item that is missing. Three may be missing: see DIMSE-PDU-039, DIMSE-PDU-020 and DIMSE-NEG-036. | PS3.8 9.2.3, Damsel, proposed |
+| DIMSE-PDU-010 | A PDU that is invalid must become `InvalidPdu` too. That means: a length that the tables below don't allow, an item that runs past the end of its parent or ends in the middle of a field, or a required item that is missing. Four may be missing: see DIMSE-PDU-039, DIMSE-PDU-041, DIMSE-PDU-020 and DIMSE-NEG-036. | PS3.8 9.2.3, Damsel, proposed |
 | DIMSE-PDU-011 | The length of a PDU must be checked against the [limits](choices.md#limits) before reserving memory for it. | Damsel, proposed |
 | DIMSE-PDU-012 | A PDU must be accepted in any number of TCP reads, and several PDUs in one read. | Damsel, proposed |
 | DIMSE-PDU-013 | UIDs in PDUs must be sent without padding, unlike those in commands and datasets. | PS3.8 F.1, PS3.5 9.1 |
@@ -31,6 +31,7 @@ Offsets start at 0. The standard counts from 1.
 | DIMSE-PDU-038 | If an item that may come once comes again with the same contents, it must count once. For presentation contexts, that is once per ID. | Damsel, decided |
 | DIMSE-PDU-039 | If user information is missing, the PDU must be read as if only its sub-items were. | Damsel, decided |
 | DIMSE-PDU-040 | If an item that may come once comes again with other contents, the PDU must be treated as invalid. Another system could go by the other one, which can [get around a check](../principles.md). | Damsel, proposed |
+| DIMSE-PDU-041 | If an offered presentation context has no abstract syntax, only that context must be refused, with result 3. The three PACSs we test do the same. | Damsel, decided |
 
 ## The seven types
 
@@ -234,7 +235,7 @@ PS3.8 9.3.2.2, table 9-13.
 | 5      | 1    | Reserved                | 0                                               | ignore                    |
 | 6      | 1    | Reserved                | 0                                               | ignore                    |
 | 7      | 1    | Reserved                | 0                                               | ignore                    |
-| 8      | rest | Items                   | one abstract syntax, then the transfer syntaxes | none of either is invalid |
+| 8      | rest | Items                   | one abstract syntax, then the transfer syntaxes | no transfer syntax is invalid. Without an abstract syntax, DIMSE-PDU-041 |
 
 ### Presentation context, answered (0x21)
 

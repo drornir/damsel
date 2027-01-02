@@ -159,12 +159,17 @@ fn fields(pacs: &Pacs, version: u16, reserved: u8) -> Vec<u8> {
 
 /// A C-ECHO.
 fn echo() -> Vec<u8> {
-    command(&[
-        (0x0002, &super::bytes::uid(VERIFICATION)),
-        (0x0100, &0x0030_u16.to_le_bytes()),
-        (0x0110, &1_u16.to_le_bytes()),
-        (0x0800, &0x0101_u16.to_le_bytes()),
-    ])
+    echo_with(&[1])
+}
+
+/// With these Message IDs. There should be one.
+fn echo_with(ids: &[u16]) -> Vec<u8> {
+    let class = super::bytes::uid(VERIFICATION);
+    let ids = Vec::from_iter(ids.iter().map(|id| id.to_le_bytes()));
+    let mut elements = vec![(0x0002, &class[..]), (0x0100, &[0x30, 0])];
+    elements.extend(ids.iter().map(|id| (0x0110, &id[..])));
+    elements.push((0x0800, &[1, 1]));
+    command(&elements)
 }
 
 /// A C-ECHO in a P-DATA-TF whose length field says `length`. An element that no PACS knows
@@ -429,10 +434,23 @@ pub fn cases(pacs: &Pacs) -> Vec<Case> {
         ),
         with_contexts(
             "a context without an abstract syntax",
-            &["DIMSE-PDU-010"],
+            &["DIMSE-PDU-041"],
             context(1, &item(TRANSFER_SYNTAX, IMPLICIT.as_bytes())),
-            invalid,
+            Refused(3),
         ),
+        Case {
+            then: Then::Send(pdu(DATA, &pdv(3, COMMAND | LAST, &echo))),
+            ..with_contexts(
+                "a context without an abstract syntax, next to a good one",
+                &["DIMSE-PDU-041"],
+                [
+                    context(1, &item(TRANSFER_SYNTAX, IMPLICIT.as_bytes())),
+                    context(3, &verification()),
+                ]
+                .concat(),
+                Works,
+            )
+        },
         with_contexts(
             "a context with two abstract syntaxes",
             &["DIMSE-PDU-038"],
@@ -747,6 +765,18 @@ pub fn cases(pacs: &Pacs) -> Vec<Case> {
             &["DIMSE-PDU-034"],
             &[pdv(1, 0xFF, &echo)],
             Works,
+        ),
+        data(
+            "the same element twice in a command",
+            &["DIMSE-MSG-078"],
+            &[pdv(1, COMMAND | LAST, &echo_with(&[1, 1]))],
+            Works,
+        ),
+        data(
+            "an element twice in a command, with different values",
+            &["DIMSE-MSG-079"],
+            &[pdv(1, COMMAND | LAST, &echo_with(&[1, 2]))],
+            Aborted(0, 0),
         ),
         data(
             "data in a context that was not accepted",

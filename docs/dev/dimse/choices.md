@@ -57,6 +57,7 @@ All are proposed.
 | ----------------------------------------------------- | ----------------------------------------------- | ------------- |
 | Unknown item in an A-ASSOCIATE                        | skips it                                        | DIMSE-PDU-005 |
 | Item that should come once comes twice                | goes on if both are the same, else aborts       | DIMSE-PDU-038, DIMSE-PDU-040 |
+| Offered context without an abstract syntax            | refuses only that context                       | DIMSE-PDU-041 |
 | User information is missing                           | goes on without it                              | DIMSE-PDU-039 |
 | Unknown PDU type                                      | aborts                                          | DIMSE-PDU-009 |
 | Unknown element in a command                          | skips it                                        | DIMSE-MSG-007 |

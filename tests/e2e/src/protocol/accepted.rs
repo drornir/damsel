@@ -4,7 +4,7 @@
 //! Orthanc and dcmqrscp are alike, because both use DCMTK.
 
 use super::{
-    Ending::{self, Aborted, Closed, NoContexts, Refused, Rejected, Released, Silent, Works},
+    Ending::{self, Aborted, Closed, NoContexts, Rejected, Released, Silent, Works},
     Rule,
     inspect::{COPIED, EVEN, RESERVED},
 };
@@ -19,7 +19,6 @@ pub fn endings(name: PacsName) -> &'static [(&'static str, Ending)] {
             ("a request that claims to have 4 GB", Closed),
             ("a request without an application context", Works),
             ("a request without presentation contexts", NoContexts),
-            ("a context without an abstract syntax", Refused(3)),
             ("a context without a transfer syntax", Closed),
             ("two different contexts with the same ID", Closed),
             ("the same context twice", Closed),
@@ -36,6 +35,10 @@ pub fn endings(name: PacsName) -> &'static [(&'static str, Ending)] {
             ("a P-DATA-TF of 3 bytes", Silent),
             ("a maximum length of 7", Works),
             ("a P-DATA-TF over the maximum length", Works),
+            (
+                "an element twice in a command, with different values",
+                Works,
+            ),
             ("data in a context that was not accepted", Aborted(0, 0)),
             ("a dataset where a command is due", Aborted(2, 5)),
             ("a dataset in the middle of a command", Aborted(2, 5)),
@@ -51,7 +54,6 @@ pub fn endings(name: PacsName) -> &'static [(&'static str, Ending)] {
                 Rejected(1, 1, 2),
             ),
             ("a request without presentation contexts", Silent),
-            ("a context without an abstract syntax", Refused(3)),
             ("a context without a transfer syntax", Silent),
             ("two different contexts with the same ID", Works),
             ("two different application contexts", Rejected(1, 1, 2)),
@@ -75,6 +77,10 @@ pub fn endings(name: PacsName) -> &'static [(&'static str, Ending)] {
             ("a P-DATA-TF over the maximum length", Aborted(0, 0)),
             ("pieces of 7 bytes", Aborted(0, 0)),
             ("pieces of 1 byte", Aborted(0, 0)),
+            (
+                "an element twice in a command, with different values",
+                Works,
+            ),
             ("data in a context that was not accepted", Aborted(0, 0)),
             ("sends an image, for a maximum length of 7", Released),
             ("gets an answer of 67 bytes", Closed),
@@ -89,7 +95,6 @@ pub fn endings(name: PacsName) -> &'static [(&'static str, Ending)] {
                 Rejected(2, 1, 2),
             ),
             ("a request without presentation contexts", Closed),
-            ("a context without an abstract syntax", Refused(3)),
             ("a context without a transfer syntax", Closed),
             ("two different contexts with the same ID", Works),
             ("two different application contexts", Rejected(2, 1, 2)),
@@ -118,6 +123,10 @@ pub fn endings(name: PacsName) -> &'static [(&'static str, Ending)] {
             ("pieces of 7 bytes", Aborted(0, 0)),
             ("pieces of 1 byte", Aborted(0, 0)),
             ("an empty piece in the middle", Aborted(0, 0)),
+            (
+                "an element twice in a command, with different values",
+                Works,
+            ),
             ("data in a context that was not accepted", Aborted(0, 0)),
             ("sends an image, for a maximum length of 7", Released),
             ("gets an answer of 67 bytes", Closed),
