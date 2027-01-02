@@ -261,7 +261,8 @@ module connection {
     EVENTS.exists(event => mustHappen(role, event, reasons))
 
   /// No side ever waits for the other one or the network alone. To see what a timeout is
-  /// for, take it away below: eachMovesOn(OWN.exclude(Set(ReleaseTimeout)))
+  /// for, take it away:
+  /// mise run model dimse --ask 'eachMovesOn(OWN.exclude(Set(ReleaseTimeout)))'
   def eachMovesOn(reasons: Set[Reason]): bool =
     ROLES.forall(role => isDone(role) or movesOn(role, reasons))
 

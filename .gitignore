@@ -1,3 +1,4 @@
 /target/
 /tests/e2e/results/
+/tests/tla/out/
 /.claude/worktrees/
