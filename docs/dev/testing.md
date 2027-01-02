@@ -39,3 +39,6 @@ crash. It is no help with reading bytes or with speed.
 - A passing model needs planted faults as much as a test does: `mise run model faults`.
 - A model lives next to the code that it plans. Say in it what it leaves out.
 - It checks the design, not the code. Nothing compares the two yet.
+- Why Quint and not TLA+: it has types, reads like code, and is checked by the same checker,
+  TLC. In a trial both found the same planted bugs. TLA+ is better at showing that a detailed
+  model keeps the promises of a simple one: in Quint, that mapping is written by hand.
