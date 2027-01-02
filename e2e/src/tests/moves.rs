@@ -565,6 +565,21 @@ fn broken_connections() {
     }
 }
 
+/// Another PACS comes next, with a receiver of its own on the same port.
+#[test]
+fn frees_the_port() {
+    let pacs = pacs(String::new());
+    let is_free_after = |_| {
+        let receiver = Receiver::listen(&pacs, "127.0.0.1:0").unwrap();
+        let addr = receiver.addr;
+        assert!(TcpStream::connect(addr).is_ok());
+        drop(receiver);
+        TcpStream::connect(addr).is_err()
+    };
+    // Another test can take a port as soon as it is free, but not every time.
+    assert!((0..10).any(is_free_after));
+}
+
 #[test]
 fn port_taken() {
     let pacs = pacs(String::new());

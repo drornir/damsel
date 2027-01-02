@@ -15,6 +15,7 @@ use crate::{
     known_set::{Image, is_confirmed},
     pacs::{Accepted, Pacs},
     private::Private,
+    progress::Now,
     results::{self, Check, Numbers, Object, Outcome, Problem, Settings, Stage, chain, hex},
     scan::{Found, Scan},
 };
@@ -24,6 +25,10 @@ pub struct Output<'a> {
     pacs: &'a Pacs,
     /// Gets each line.
     say: &'a dyn Fn(String),
+    /// What every line starts with.
+    pub heading: String,
+    /// Hears about every step.
+    pub watch: &'a dyn Fn(&Now),
     pub private: Private,
     /// What the next lines and problems are about.
     stage: Option<Stage>,
@@ -44,6 +49,8 @@ impl<'a> Output<'a> {
         Self {
             pacs,
             say,
+            heading: pacs.name.to_string(),
+            watch: &|_| {},
             private: Private::new(),
             stage: None,
             started: (Timestamp::now(), Instant::now()),
@@ -58,6 +65,16 @@ impl<'a> Output<'a> {
 
     pub fn stage(&mut self, stage: Stage) {
         self.stage = Some(stage);
+        self.now();
+    }
+
+    fn now(&self) {
+        (self.watch)(&Now {
+            stage: self.stage,
+            queries: self.numbers.queries_answered,
+            lost: self.total.lost.len(),
+            wrong: self.problems.len(),
+        });
     }
 
     pub fn say(&self, what: &str) {
@@ -67,7 +84,7 @@ impl<'a> Output<'a> {
             _ => String::new(),
         };
         let what = self.private.without_patients(what);
-        (self.say)(format!("{}: {about}{what}", self.pacs.name));
+        (self.say)(format!("{}: {about}{what}", self.heading));
     }
 
     /// Says what is wrong. Messages that only differ in their numbers and quoted values,
@@ -98,6 +115,7 @@ impl<'a> Output<'a> {
                 self.decompressed.insert(image);
             }
         }
+        self.now();
     }
 
     /// Counts images that were sent, and the statuses that the PACS replied with.

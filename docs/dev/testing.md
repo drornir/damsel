@@ -22,9 +22,18 @@ same ones.
 - **Start from a case with no fault.** If that one fails, the faulty ones prove nothing.
 - **Let the system pick ports** (port 0), and write only to a temporary directory. A test
   on a fixed port once broke a real run of the harness next to it.
+- **Run the harness's tests one at a time.** One run takes thousands of ports for half a
+  minute, so two or three at once can fail with "Can't assign requested address".
 
 Say what a pass doesn't cover in the pull request. In the harness, `liar.rs` is the fake
 PACS that does all this: a new check there needs a fault that it catches.
+
+## Real PACSs
+
+`cargo run --release -p damsel-e2e -- all` starts each PACS in `e2e/pacs`, runs every check
+on it, deletes it, and sums up. It needs Docker and about 6 minutes. Run it after a change to
+what the checks send, expect or count, as the tests only know fake PACSs. `--help` has the
+rest.
 
 ## Models
 

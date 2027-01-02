@@ -630,6 +630,21 @@ fn reads_only_what_it_knows() {
     }
 }
 
+/// From before the harness could start a PACS.
+#[test]
+fn reads_old_files() {
+    let dir = Dir::new();
+    let path = dir.0.join("results.json");
+    let mut results = results_of(Vec::new());
+    results.pacs[0].setup = Some(Setup::of(PacsName::Orthanc));
+    results.save(&path).unwrap();
+    let json = fs::read_to_string(&path).unwrap();
+    let old = json.replace(",\n        \"is_certain\": false", "");
+    assert!(json != old && !old.contains("is_certain"), "{json}");
+    fs::write(&path, old).unwrap();
+    assert_eq!(Results::read(&path).unwrap(), results);
+}
+
 #[test]
 fn knows_the_setup_only_where_it_is_ours() {
     let store = Settings::Store { real_images: true };
@@ -645,6 +660,7 @@ fn knows_the_setup_only_where_it_is_ours() {
     ] {
         let pacs = Pacs::profile(name);
         let setup = known_setup(&pacs, &store).unwrap();
+        assert!(!setup.is_certain);
         let number = setup.version.strip_prefix(version).unwrap();
         assert!(
             number.starts_with(|it: char| it.is_ascii_digit()),
@@ -932,8 +948,7 @@ fn a_problem_says_when_it_came_up() {
 /// Two runs never write to the same file, and nobody's directories are in the output.
 #[test]
 fn default_paths() {
-    let settings = Settings::Find { real_images: true };
-    let (path, shown) = default_path(PacsName::Orthanc, &settings);
+    let (path, shown) = default_path("orthanc-find");
     assert!(path.ends_with(&shown), "{}", path.display());
     let shown = shown.to_str().unwrap();
     assert!(shown.starts_with("e2e/results/2"), "{shown}");

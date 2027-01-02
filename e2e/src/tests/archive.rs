@@ -1,10 +1,10 @@
-//! A fake PACS for `crash` and `load`: it takes several associations at once, can crash,
-//! and gets one thing wrong.
+//! A fake PACS that takes several associations at once, can crash, and gets one thing
+//! wrong.
 
 use std::{
     cell::RefCell,
     io::{Read, Write},
-    net::Shutdown,
+    net::{Shutdown, SocketAddr},
     sync::Mutex,
     time::Duration,
 };
@@ -83,11 +83,13 @@ pub fn keep(images: &mut Vec<Stored>, image: Image) {
 pub struct Archive {
     pub pacs: Pacs,
     pub receiver: Receiver,
-    shared: Arc<Shared>,
+    pub shared: Arc<Shared>,
 }
 
-struct Shared {
+pub struct Shared {
     faults: Faults,
+    /// Where it sends images to.
+    harness: Mutex<SocketAddr>,
     state: Mutex<State>,
 }
 
@@ -114,29 +116,9 @@ enum Life {
 impl Archive {
     pub fn start(faults: Faults) -> Self {
         let receiver = Receiver::listen(&pacs(String::new()), "127.0.0.1:0").unwrap();
-        let harness = moves::harness(receiver.addr);
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap().to_string();
-        let shared = Arc::new(Shared {
-            faults,
-            state: Mutex::default(),
-        });
-        let serving = shared.clone();
-        thread::spawn(move || {
-            for socket in listener.incoming() {
-                let socket = socket.unwrap();
-                let mut state = serving.state.lock().unwrap();
-                if state.life == Life::Dead {
-                    continue;
-                }
-                state.connections.push(socket.try_clone().unwrap());
-                let (shared, harness) = (serving.clone(), harness.clone());
-                // It fails when the connection breaks, as in a crash.
-                thread::spawn(move || shared.accept(socket, &harness).ok());
-            }
-        });
+        let (pacs, shared) = Shared::start(faults, receiver.addr);
         Self {
-            pacs: pacs(addr),
+            pacs,
             receiver,
             shared,
         }
@@ -150,6 +132,51 @@ impl Archive {
 }
 
 impl Shared {
+    pub fn start(faults: Faults, harness: SocketAddr) -> (Pacs, Arc<Self>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let shared = Arc::new(Self {
+            faults,
+            harness: Mutex::new(harness),
+            state: Mutex::default(),
+        });
+        let serving = shared.clone();
+        thread::spawn(move || {
+            for socket in listener.incoming() {
+                let socket = socket.unwrap();
+                let mut state = serving.state.lock().unwrap();
+                if state.life == Life::Dead {
+                    continue;
+                }
+                state.connections.push(socket.try_clone().unwrap());
+                let harness = moves::harness(*serving.harness.lock().unwrap());
+                let shared = serving.clone();
+                // It fails when the connection breaks, as in a crash.
+                thread::spawn(move || shared.accept(socket, &harness).ok());
+            }
+        });
+        (pacs(addr), shared)
+    }
+
+    pub fn send_to(&self, harness: SocketAddr) {
+        *self.harness.lock().unwrap() = harness;
+    }
+
+    /// Turns it on or off, without what happens in a crash.
+    pub fn switch(&self, is_on: bool) {
+        let life = if is_on { Life::Running } else { Life::Dead };
+        self.state.lock().unwrap().life = life;
+    }
+
+    /// How many images it has.
+    pub fn len(&self) -> usize {
+        self.state.lock().unwrap().images.len()
+    }
+
+    pub fn clear(&self) {
+        self.state.lock().unwrap().images.clear();
+    }
+
     fn accept(&self, mut socket: TcpStream, harness: &Pacs) -> Result<(), association::Error> {
         let Some((limit, result)) = self.faults.limit else {
             return self.serve(socket, harness);
@@ -181,6 +208,16 @@ impl Shared {
     fn serve(&self, socket: TcpStream, harness: &Pacs) -> Result<(), association::Error> {
         let mut association = try_accept(socket)?;
         while let Some((request, dataset)) = try_receive(&mut association)? {
+            let command: u16 = request.get(tags::COMMAND_FIELD).unwrap().to_int().unwrap();
+            if command == 0x0020 {
+                for answer in self.find(&dataset) {
+                    let data = reply(&request, 0xFF00, Some(&answer));
+                    association.send(&Pdu::PData { data })?;
+                }
+                let data = reply(&request, 0, None);
+                association.send(&Pdu::PData { data })?;
+                continue;
+            }
             let data = match text(&request, tags::MOVE_DESTINATION) {
                 None => match self.store(stored(&request, dataset)) {
                     Some(status) => reply(&request, status, None),
@@ -191,6 +228,14 @@ impl Shared {
             association.send(&Pdu::PData { data })?;
         }
         Ok(())
+    }
+
+    fn find(&self, query: &InMemDicomObject) -> Vec<Vec<u8>> {
+        let state = self.state.lock().unwrap();
+        let images = Vec::from_iter(state.images.iter().map(|it| &it.image.dataset));
+        let answers = liar::answers(&images, query).into_iter();
+        let encode = |answer| charset::encode(&answer, &IMPLICIT_VR_LITTLE_ENDIAN, "test");
+        answers.map(|answer| encode(answer).unwrap()).collect()
     }
 
     fn store(&self, image: Image) -> Option<u16> {
@@ -243,14 +288,29 @@ impl Shared {
 
 impl Control for Archive {
     fn kill(&self) -> Result<(), Error> {
-        let Shared { faults, state } = &*self.shared;
+        self.shared.kill()
+    }
+
+    fn start(&self) -> Result<(), Error> {
+        self.shared.start_again();
+        Ok(())
+    }
+}
+
+impl Shared {
+    pub fn kill(&self) -> Result<(), Error> {
+        let Self {
+            faults,
+            harness,
+            state,
+        } = self;
         match faults.kill {
             Kill::DoesNothing => return Ok(()),
             Kill::Fails => return fail(),
             Kill::Works | Kill::WorksButFails => {}
         }
         if faults.hangs_up {
-            moves::hang_up(moves::harness(self.receiver.addr));
+            moves::hang_up(moves::harness(*harness.lock().unwrap()));
         }
         state.lock().unwrap().life = Life::Dying;
         // Long enough for an image to come in.
@@ -269,15 +329,14 @@ impl Control for Archive {
         }
     }
 
-    fn start(&self) -> Result<(), Error> {
-        let shared = self.shared.clone();
+    pub fn start_again(self: &Arc<Self>) {
+        let shared = self.clone();
         if let Some(delay) = shared.faults.back_after {
             thread::spawn(move || {
                 thread::sleep(delay);
-                shared.state.lock().unwrap().life = Life::Running;
+                shared.switch(true);
             });
         }
-        Ok(())
     }
 }
 

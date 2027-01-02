@@ -1105,6 +1105,7 @@ fn puts_files_together() {
         pacs.setup = Some(Setup {
             version: version.to_owned(),
             files: Default::default(),
+            is_certain: false,
         });
         results
     };
@@ -1121,7 +1122,12 @@ fn puts_files_together() {
         })
     };
     first.pacs[0].implementation = implementation("LIB_1");
-    let down = || of(PacsName::Orthanc, vec![load.clone_by_json()], "1");
+    let down = || {
+        let mut down = of(PacsName::Orthanc, vec![load.clone_by_json()], "1");
+        // Still the same PACS.
+        down.pacs[0].setup.as_mut().unwrap().is_certain = true;
+        down
+    };
     let (lines, _) = views(&[down(), first.clone_by_json()], &[]);
     assert_eq!(
         lines[1],

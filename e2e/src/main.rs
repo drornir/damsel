@@ -7,6 +7,7 @@
     reason = "dicom-rs errors are large, but the first error ends the run"
 )]
 
+mod all;
 mod charset;
 mod compare;
 mod control;
@@ -20,6 +21,7 @@ mod load;
 mod output;
 mod pacs;
 mod private;
+mod progress;
 mod queries;
 mod real_images;
 mod receive;
@@ -35,6 +37,7 @@ mod tests;
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
+    rc::Rc,
     time::Duration,
 };
 
@@ -45,7 +48,7 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use compare::{Difference, Problem};
-use control::Commands;
+use control::{Commands, Compose, Control};
 use error::Error;
 use known_set::KnownSet;
 use output::Output;
@@ -69,13 +72,14 @@ const NOT_TESTED: &[&str] = &[
 
 /// Check a running PACS from the outside.
 ///
-/// Every run adds fake patients to the PACS, and doesn't remove them. The known set is a
-/// few of them, with public real images that are downloaded on the first run.
+/// Every check adds fake patients to the PACS, and only `all` removes them. The known set is
+/// a few of them, with public real images that are downloaded on the first run.
 #[derive(Debug, Parser)]
 struct Args {
-    /// Which PACS to check. Every check needs it
-    #[arg(long)]
-    pacs: Option<PacsName>,
+    /// Which PACS to check. Every check needs it. `all` takes several, as in
+    /// `orthanc,dcmqrscp`, and has all of them as the default
+    #[arg(long, global = true, value_delimiter = ',')]
+    pacs: Vec<PacsName>,
 
     /// Where the PACS takes DICOM connections, as host:port, if not where e2e/pacs
     /// puts it
@@ -90,14 +94,8 @@ struct Args {
     #[arg(long)]
     calling_ae: Option<String>,
 
-    /// Leave the real images out of the known set, to run offline or faster
-    #[arg(long, global = true)]
-    no_real_images: bool,
-
-    /// Where we take the images that we ask the PACS to send back, as host:port. The
-    /// PACSs in e2e/pacs send them to port 11190
-    #[arg(long, default_value = "127.0.0.1:11190")]
-    listen: String,
+    #[command(flatten)]
+    options: Options,
 
     /// File to save the results in as JSON. Replaces what is there [default: a new one in
     /// e2e/results]
@@ -108,8 +106,44 @@ struct Args {
     command: Command,
 }
 
+#[derive(Debug, clap::Args)]
+struct Options {
+    /// Leave the real images out of the known set, to run offline or faster
+    #[arg(long, global = true)]
+    no_real_images: bool,
+
+    /// Where we take the images that we ask the PACS to send back, as host:port. The
+    /// PACSs in e2e/pacs send them to port 11190
+    #[arg(long, default_value = "127.0.0.1:11190")]
+    listen: String,
+}
+
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Start each PACS of e2e/pacs without any data, run every check on it, and delete it
+    ///
+    /// Needs Docker. Each PACS is deleted at the end WITH ALL OF ITS IMAGES, also if a check
+    /// fails or you press Ctrl-C. Only the Docker Compose projects damsel-dcm4chee,
+    /// damsel-orthanc and damsel-dcmqrscp are ever deleted. If one of them is there when this
+    /// starts, nothing runs and nothing is deleted, unless you add --delete-data.
+    ///
+    /// A PACS that fails or doesn't start doesn't stop the others. The checks share a PACS
+    /// for as long as they pass. After one that didn't pass, the next gets a new PACS, so
+    /// that one failure doesn't cause another.
+    All(all::Args),
+
+    #[command(flatten)]
+    Single(Single),
+
+    /// Sum up the results that checks have saved, without running anything
+    ///
+    /// It succeeds whenever it can read the files, also if the PACS failed.
+    Report(report::Args),
+}
+
+/// A single check.
+#[derive(Debug, Clone, Subcommand)]
+enum Single {
     #[command(flatten)]
     KnownSet(Check),
 
@@ -119,11 +153,8 @@ enum Command {
     /// This ends the process, not the machine, so it doesn't show whether images would
     /// survive a power cut.
     Crash {
-        /// How many times to kill the PACS. Every run goes through the same moments, so
-        /// ask for more rounds to try others
-        #[arg(long, default_value_t = crash::ROUNDS,
-              value_parser = clap::value_parser!(u16).range(1..))]
-        rounds: u16,
+        #[command(flatten)]
+        crashes: Crashes,
 
         /// Shell command that ends the PACS at once, such as `pkill -9 damsel`. By default,
         /// `docker compose kill` with the compose file in e2e/pacs
@@ -140,20 +171,28 @@ enum Command {
     ///
     /// The speed depends on the machine, and no speed is wrong. Use a release build, as a
     /// debug build of the harness slows the senders down.
-    Load {
-        /// How many scanners send at once. Each number is a run of its own
-        #[arg(long, value_delimiter = ',', default_value = "1,10,50",
-              value_parser = clap::value_parser!(u16).range(1..))]
-        scanners: Vec<u16>,
+    Load(Loads),
+}
 
-        /// How many images each scanner sends, of 0.5 MB each
-        #[arg(long, default_value = "20", value_parser = clap::value_parser!(u16).range(1..))]
-        images: u16,
-    },
-    /// Sum up the results that checks have saved, without running anything
-    ///
-    /// It succeeds whenever it can read the files, also if the PACS failed.
-    Report(report::Args),
+// Not doc comments, as clap would show those as the help of the command.
+#[derive(Debug, Clone, clap::Args)]
+struct Crashes {
+    /// How many times to kill the PACS. Every run goes through the same moments, so
+    /// ask for more rounds to try others
+    #[arg(long, default_value_t = crash::ROUNDS, value_parser = clap::value_parser!(u16).range(1..))]
+    rounds: u16,
+}
+
+#[derive(Debug, Clone, clap::Args)]
+struct Loads {
+    /// How many scanners send at once. Each number is a run of its own
+    #[arg(long, value_delimiter = ',', default_value = "1,10,50",
+          value_parser = clap::value_parser!(u16).range(1..))]
+    scanners: Vec<u16>,
+
+    /// How many images each scanner sends, of 0.5 MB each
+    #[arg(long, default_value = "20", value_parser = clap::value_parser!(u16).range(1..))]
+    images: u16,
 }
 
 /// The checks that store the known set.
@@ -173,51 +212,64 @@ fn main() -> Result<(), Error> {
     execute(args, &|line| println!("{line}"))
 }
 
-/// Checks what clap can't: that a check has a PACS, and that a report, which only reads
-/// files, has nothing that is for a check.
+/// Checks what clap can't: that a check has a PACS, and that no option is given that is for
+/// something else.
 fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, clap::Error> {
     let mut command = Args::command();
     let matches = command.try_get_matches_from_mut(args)?;
     let args = Args::from_arg_matches(&matches)?;
-    let is_given =
-        |id: &&clap::Id| matches.value_source(id.as_str()) == Some(ValueSource::CommandLine);
-    let options = command.get_arguments().map(clap::Arg::get_id);
-    let given = options
-        .filter(|id| !["help", "version"].contains(&id.as_str()))
-        .find(is_given);
-    let is_report = matches!(args.command, Command::Report(_));
-    let (kind, message) = match given {
-        Some(id) if is_report => (
-            ErrorKind::ArgumentConflict,
-            format!(
-                "--{} is for a check, not for a report",
-                id.as_str().replace('_', "-")
-            ),
+    let is_given = |id: &str| matches.value_source(id) == Some(ValueSource::CommandLine);
+    let (is_refused, why): (fn(&str) -> bool, _) = match args.command {
+        Command::All(_) => (
+            |id| ["addr", "called_ae", "calling_ae"].contains(&id),
+            "can't be used with `all`, which deletes the PACSs it checks, so it only takes those \
+             in e2e/pacs",
         ),
-        _ if !is_report && args.pacs.is_none() => (
+        Command::Single(_) => (|_| false, ""),
+        // It only reads files.
+        Command::Report(_) => (
+            |id| !["help", "version"].contains(&id),
+            "is for a check, not for a report",
+        ),
+    };
+    let refused = command
+        .get_arguments()
+        .map(|option| option.get_id().to_string())
+        .find(|id| is_refused(id) && is_given(id));
+    let (kind, message) = match (refused, &args.command) {
+        (Some(id), _) => (
+            ErrorKind::ArgumentConflict,
+            format!("--{} {why}", id.replace('_', "-")),
+        ),
+        (None, Command::Single(_)) if args.pacs.len() != 1 => (
             ErrorKind::MissingRequiredArgument,
-            "a check needs to know which PACS to check: --pacs <PACS>".to_owned(),
+            "a check needs to know which PACS to check: --pacs <PACS>. Only `all` takes several"
+                .to_owned(),
         ),
         _ => return Ok(args),
     };
     Err(command.error(kind, message))
 }
 
-/// `say` gets every line of the output.
+/// `say` gets every line of the output, except for `all`.
 fn execute(args: Args, say: &dyn Fn(String)) -> Result<(), Error> {
-    if let Command::Report(args) = &args.command {
-        return report::run(args, say);
-    }
-    let mut pacs = Pacs::profile(args.pacs.expect("`parse` asks for it"));
+    let command = match args.command {
+        Command::All(how) => {
+            return all::execute(&args.pacs, &how, &args.options, args.results);
+        }
+        Command::Single(command) => command,
+        Command::Report(args) => return report::run(&args, say),
+    };
+    let mut pacs = Pacs::profile(args.pacs[0]);
     pacs.addr = args.addr.clone().unwrap_or(pacs.addr);
     pacs.called_ae = args.called_ae.clone().unwrap_or(pacs.called_ae);
     pacs.calling_ae = args.calling_ae.clone().unwrap_or(pacs.calling_ae);
 
     let private = Private::new();
-    let settings = settings(&args, &private);
+    let settings = settings(&command, &args.options, &private);
     let (path, shown_path) = match &args.results {
         Some(path) => (path.clone(), path.clone()),
-        None => default_path(pacs.name, &settings),
+        None => default_path(&format!("{}-{}", pacs.name, check_name(&settings))),
     };
     let mut results = Results::new(vec![results::Pacs {
         name: pacs.name,
@@ -233,15 +285,11 @@ fn execute(args: Args, say: &dyn Fn(String)) -> Result<(), Error> {
     results.save(&path)?;
 
     // If this fails, the check says why.
-    if let Ok(identity) = dimse::identify(&pacs) {
-        let text = |text: Option<String>| text.map(|text| private.text(&text));
-        results.pacs[0].implementation = Some(Implementation {
-            class_uid: text(identity.class_uid),
-            version_name: text(identity.version_name),
-        });
-    }
+    results.pacs[0].implementation = implementation(&pacs, &private);
     let mut output = Output::new(&pacs, say);
-    let result = perform(&pacs, args, &mut output);
+    let listen = || Receiver::listen(&pacs, &args.options.listen).map(Rc::new);
+    let control = Compose::new(pacs.name);
+    let result = perform(&pacs, command, &args.options, &control, listen, &mut output);
     results.pacs[0].checks = vec![output.into_check(settings, &result)];
     let saved = results.save(&path);
     if saved.is_ok() {
@@ -254,6 +302,16 @@ fn execute(args: Args, say: &dyn Fn(String)) -> Result<(), Error> {
         }
         (result, saved) => result.and(saved),
     }
+}
+
+/// What the PACS says about itself, if it says anything.
+fn implementation(pacs: &Pacs, private: &Private) -> Option<Implementation> {
+    let identity = dimse::identify(pacs).ok()?;
+    let text = |text: Option<String>| text.map(|text| private.text(&text));
+    Some(Implementation {
+        class_uid: text(identity.class_uid),
+        version_name: text(identity.version_name),
+    })
 }
 
 /// How the PACS is set up, or `None` if it isn't where `e2e/pacs` puts it, as it can be
@@ -271,84 +329,88 @@ fn known_setup(pacs: &Pacs, settings: &Settings) -> Option<Setup> {
     (is_ours && !has_own_commands).then(|| Setup::of(pacs.name))
 }
 
-fn settings(args: &Args, private: &Private) -> Settings {
-    let real_images = !args.no_real_images;
-    let listen = private.text(&args.listen);
-    match &args.command {
-        Command::KnownSet(Check::Store) => Settings::Store { real_images },
-        Command::KnownSet(Check::Find) => Settings::Find { real_images },
-        Command::KnownSet(Check::Move) => Settings::Move {
+fn settings(command: &Single, options: &Options, private: &Private) -> Settings {
+    let real_images = !options.no_real_images;
+    let listen = private.text(&options.listen);
+    match command {
+        Single::KnownSet(Check::Store) => Settings::Store { real_images },
+        Single::KnownSet(Check::Find) => Settings::Find { real_images },
+        Single::KnownSet(Check::Move) => Settings::Move {
             real_images,
             listen,
         },
-        &Command::Crash {
-            rounds, ref kill, ..
-        } => Settings::Crash {
-            rounds,
+        Single::Crash { crashes, kill, .. } => Settings::Crash {
+            rounds: crashes.rounds,
             own_commands: kill.is_some(),
             listen,
         },
-        Command::Load { scanners, images } => Settings::Load {
+        Single::Load(Loads { scanners, images }) => Settings::Load {
             scanners: scanners.clone(),
             images_per_scanner: *images,
             listen,
         },
-        Command::Report(_) => unreachable!("not a check"),
     }
 }
 
-/// A file that isn't there yet, and how to call it in the output, without the directories
-/// of whoever runs this.
-fn default_path(pacs: PacsName, settings: &Settings) -> (PathBuf, PathBuf) {
-    let check = match settings {
+fn check_name(settings: &Settings) -> &'static str {
+    match settings {
         Settings::Store { .. } => "store",
         Settings::Find { .. } => "find",
         Settings::Move { .. } => "move",
         Settings::Crash { .. } => "crash",
         Settings::Load { .. } => "load",
-    };
+    }
+}
+
+/// A file that isn't there yet, and how to call it in the output, without the directories
+/// of whoever runs this.
+fn default_path(run: &str) -> (PathBuf, PathBuf) {
     let time = Timestamp::now().strftime("%Y%m%dT%H%M%SZ");
     let random = &Uuid::new_v4().simple().to_string()[..4];
-    let name = format!("results/{time}-{pacs}-{check}-{random}.json");
+    let name = format!("results/{time}-{run}-{random}.json");
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     (dir.join(&name), Path::new("e2e").join(name))
 }
 
-fn perform(pacs: &Pacs, args: Args, output: &mut Output) -> Result<(), Error> {
-    // First in every check, so that nothing is stored if the port is taken.
-    let listen = || Receiver::listen(pacs, &args.listen);
-    match args.command {
-        Command::KnownSet(check) => {
+/// `control` kills and starts the PACS, if the command doesn't say how. Every check calls
+/// `listen` first, so that nothing is stored if the port is taken.
+fn perform(
+    pacs: &Pacs,
+    command: Single,
+    options: &Options,
+    control: &impl Control,
+    listen: impl Fn() -> Result<Rc<Receiver>, Error>,
+    output: &mut Output,
+) -> Result<(), Error> {
+    match command {
+        Single::KnownSet(check) => {
             let receiver = match check {
                 Check::Move => Some(listen()?),
                 Check::Store | Check::Find => None,
             };
             let mut set = KnownSet::new();
-            if !args.no_real_images {
+            if !options.no_real_images {
                 set.add_real(real_images::load()?);
             }
-            run(pacs, check, receiver.as_ref(), set, output)
+            run(pacs, check, receiver.as_deref(), set, output)
         }
-        Command::Crash {
-            rounds,
+        Single::Crash {
+            crashes: Crashes { rounds },
             kill,
             start,
-        } => {
-            let commands = match (kill, start) {
-                (Some(kill), Some(start)) => {
-                    output.private.add_command(&kill);
-                    output.private.add_command(&start);
-                    Commands { kill, start }
-                }
-                _ => Commands::compose(pacs.name),
-            };
-            crash::run(pacs, &listen()?, &commands, rounds.into(), output)
-        }
-        Command::Load { scanners, images } => {
+        } => match (kill, start) {
+            (Some(kill), Some(start)) => {
+                output.private.add_command(&kill);
+                output.private.add_command(&start);
+                let commands = Commands { kill, start };
+                crash::run(pacs, &*listen()?, &commands, rounds.into(), output)
+            }
+            _ => crash::run(pacs, &*listen()?, control, rounds.into(), output),
+        },
+        Single::Load(Loads { scanners, images }) => {
             let numbers: Vec<_> = scanners.into_iter().map(usize::from).collect();
-            load::run(pacs, &listen()?, &numbers, images.into(), output)
+            load::run(pacs, &*listen()?, &numbers, images.into(), output)
         }
-        Command::Report(_) => unreachable!("not a check"),
     }
 }
 
