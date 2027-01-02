@@ -7,6 +7,8 @@ task.run_auto_install = false
 
 [tools]
 cargo-deny = "0.22.3"
+# DICOM command line tools (echoscu, storescu, dcmdump), for scripts and debugging.
+"conda:dcmtk" = "3.7.0"
 # For the agent hooks. Any recent python3 works too.
 python = "3.14"
 
