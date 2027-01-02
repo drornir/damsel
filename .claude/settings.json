@@ -15,8 +15,8 @@
         "hooks": [
           {
             "type": "command",
-            "if": "Bash(gh *)",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.agents/hooks/check-open-prs.py"
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.agents/hooks/check-open-prs.py",
+            "if": "Bash(gh *)"
           }
         ]
       },
@@ -30,5 +30,8 @@
         ]
       }
     ]
+  },
+  "enabledPlugins": {
+    "quint@quint": true
   }
 }
