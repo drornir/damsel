@@ -1,0 +1,32 @@
+# Orthanc, as a PACS for the harness to test. From this directory:
+#   docker compose up -d --wait   start, and wait until it takes images
+#   docker compose down -v        stop and delete everything
+name: damsel-orthanc
+
+services:
+  orthanc:
+    image: orthancteam/orthanc:26.12.0
+    environment:
+      ORTHANC__AUTHENTICATION_ENABLED: "false"
+      DICOM_WEB_PLUGIN_ENABLED: "true"
+      # Anyone may send, but only the AE titles listed here may C-FIND and C-MOVE.
+      # SELF is for the healthcheck.
+      ORTHANC__DICOM_MODALITIES: >-
+        {
+          "DAMSEL_E2E": ["DAMSEL_E2E", "host.docker.internal", 11190],
+          "SELF": ["ORTHANC", "localhost", 4242]
+        }
+    ports:
+      - 127.0.0.1:4242:4242 # DICOM, AE title ORTHANC
+      - 127.0.0.1:8042:8042 # DICOMweb at /dicom-web, UI at /ui/app/
+    volumes:
+      - db:/var/lib/orthanc/db # the index and the stored images
+    healthcheck:
+      # The POST makes Orthanc open a DICOM connection to itself and send a
+      # C-ECHO. The image has no curl.
+      test: python3 -c "from urllib.request import urlopen; urlopen('http://localhost:8042/modalities/SELF/echo', b'{}')"
+      start_period: 1m
+      start_interval: 1s
+
+volumes:
+  db:
