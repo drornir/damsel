@@ -17,7 +17,13 @@ pub const TRANSFER_SYNTAX: u8 = 0x40;
 pub const USER_INFORMATION: u8 = 0x50;
 pub const MAXIMUM_LENGTH: u8 = 0x51;
 pub const CLASS_UID: u8 = 0x52;
+pub const ASYNCHRONOUS: u8 = 0x53;
+pub const ROLES: u8 = 0x54;
 pub const VERSION_NAME: u8 = 0x55;
+pub const EXTENDED: u8 = 0x56;
+pub const COMMON_EXTENDED: u8 = 0x57;
+pub const IDENTITY: u8 = 0x58;
+pub const IDENTITY_ANSWER: u8 = 0x59;
 
 /// Of a PDU, before its contents.
 pub const HEADER: usize = 6;
@@ -47,6 +53,14 @@ pub fn item(kind: u8, contents: &[u8]) -> Vec<u8> {
 /// With any length field.
 pub fn item_with(kind: u8, reserved: u8, length: u16, contents: &[u8]) -> Vec<u8> {
     [&[kind, reserved][..], &length.to_be_bytes(), contents].concat()
+}
+
+/// A UID without the NULs at the end.
+pub fn trimmed(mut uid: &[u8]) -> &[u8] {
+    while let Some(rest) = uid.strip_suffix(&[0]) {
+        uid = rest;
+    }
+    uid
 }
 
 pub fn pdv(context: u8, control: u8, data: &[u8]) -> Vec<u8> {

@@ -9,6 +9,7 @@ pub mod bytes;
 mod cases;
 mod connection;
 pub mod inspect;
+mod offers;
 mod order;
 
 use std::{io, net::TcpStream, thread, time::Duration};
@@ -30,7 +31,7 @@ use crate::{
 };
 use bytes::{
     ABORT, ACCEPT, ANSWERED, DATA, HEADER, ITEMS, MAXIMUM_LENGTH, REJECT, RELEASE, RELEASED,
-    USER_INFORMATION, items, number, pdu,
+    USER_INFORMATION, items, number, pdu, trimmed,
 };
 pub use cases::Ending;
 use cases::{Case, Then, cases, long_echo};
@@ -202,6 +203,21 @@ fn talk(connection: &mut Connection, case: &Case) -> Result<Ending, Ending> {
         return Err(ending(&answer));
     }
     let accepted = Accepted::read(&answer).ok_or(Ending::Nonsense)?;
+    if let Then::Look(syntaxes) = &case.then {
+        connection.send(&pdu(RELEASE, &[0; 4]));
+        // How that ends is for other cases.
+        let _ = connection.read();
+        let is_refused = |result: &&u8| **result != 0;
+        let syntax = |it: &&&str| it.as_bytes() == accepted.syntax;
+        return match accepted.results.iter().find(is_refused) {
+            Some(&result) => Err(Ending::Refused(result)),
+            None if syntaxes.is_empty() => Ok(Ending::TakesAll),
+            None => match syntaxes.iter().find(syntax) {
+                Some(syntax) => Ok(Ending::Takes(syntax)),
+                None => Err(Ending::Nonsense),
+            },
+        };
+    }
     match accepted.results[..] {
         [] => return Err(Ending::NoContexts),
         [first, ..] if !accepted.results.contains(&0) => return Err(Ending::Refused(first)),
@@ -210,6 +226,7 @@ fn talk(connection: &mut Connection, case: &Case) -> Result<Ending, Ending> {
     match &case.then {
         Then::Send(bytes) | Then::Afterwards(bytes, _) => send(connection, bytes),
         // Without a maximum, nothing is too long.
+        Then::Look(_) => {}
         Then::TooLong => send(connection, &long_echo(accepted.maximum.saturating_add(2))),
     }
     let mut has_answer = false;
@@ -268,6 +285,8 @@ fn ending(pdu: &[u8]) -> Ending {
 struct Accepted {
     /// Of each context.
     results: Vec<u8>,
+    /// Of the first context, without the NULs at the end.
+    syntax: Vec<u8>,
     /// Or 0 if it has none.
     maximum: u32,
 }
@@ -276,13 +295,17 @@ impl Accepted {
     fn read(pdu: &[u8]) -> Option<Self> {
         let all = items(pdu.get(ITEMS..)?)?;
         let contexts = all.iter().filter(|it| it.kind == ANSWERED);
-        let results = contexts.map(|it| it.contents.get(2).copied());
+        let results = contexts.clone().map(|it| it.contents.get(2).copied());
+        let first = contexts.clone().next().and_then(|it| it.contents.get(4..));
+        let first = first.and_then(items).unwrap_or_default();
+        let syntax = first.first().map_or(&[][..], |it| trimmed(it.contents));
         let user = all.iter().find(|it| it.kind == USER_INFORMATION)?;
         let user = items(user.contents)?;
         let maximum = user.iter().find(|it| it.kind == MAXIMUM_LENGTH);
         let maximum = maximum.and_then(|it| Some(u32::from_be_bytes(it.contents.try_into().ok()?)));
         Some(Self {
             results: results.collect::<Option<_>>()?,
+            syntax: syntax.to_vec(),
             maximum: maximum.unwrap_or(0),
         })
     }

@@ -9,16 +9,16 @@ use super::{
         MAXIMUM_LENGTH, OFFERED, RELEASE, REQUEST, TRANSFER_SYNTAX, USER_INFORMATION, VERSION_NAME,
         command, item, item_with, pdu, pdu_with, pdv,
     },
-    order,
+    offers, order,
 };
 use crate::pacs::Pacs;
 
 const CONTEXT_NAME: &str = "1.2.840.10008.3.1.1.1";
-const VERIFICATION: &str = "1.2.840.10008.1.1";
+pub const VERIFICATION: &str = "1.2.840.10008.1.1";
 /// The SOP class for storing them.
-const CT_IMAGES: &str = "1.2.840.10008.5.1.4.1.1.2";
-const IMPLICIT: &str = "1.2.840.10008.1.2";
-const EXPLICIT: &str = "1.2.840.10008.1.2.1";
+pub const CT_IMAGES: &str = "1.2.840.10008.5.1.4.1.1.2";
+pub const IMPLICIT: &str = "1.2.840.10008.1.2";
+pub const EXPLICIT: &str = "1.2.840.10008.1.2.1";
 
 /// Of the harness, made from a random UUID.
 pub const OUR_CLASS_UID: &str = "2.25.268306433404532466680389137192363283435";
@@ -38,6 +38,10 @@ pub enum Ending {
     Aborted(u8, u8),
     /// It accepted the association, but refused all contexts, the first with this result.
     Refused(u8),
+    /// It accepted all contexts, which is all that we wanted to know.
+    TakesAll,
+    /// It accepted the context with this transfer syntax.
+    Takes(&'static str),
     /// It accepted the association without any context.
     NoContexts,
     /// The connection, without a word.
@@ -64,6 +68,8 @@ impl fmt::Display for Ending {
             }
             Self::Aborted(source, reason) => write!(f, "aborted with {source}, {reason}"),
             Self::Refused(result) => write!(f, "context refused with {result}"),
+            Self::TakesAll => write!(f, "accepted all contexts"),
+            Self::Takes(syntax) => write!(f, "accepted with {syntax}"),
             Self::NoContexts => write!(f, "accepted without contexts"),
             Self::Closed => write!(f, "closed without a word"),
             Self::Silent => write!(f, "no answer"),
@@ -87,6 +93,9 @@ pub enum Then {
     TooLong,
     /// The first ones like `Send`, and the others once the PACS has answered our release.
     Afterwards(Vec<u8>, Vec<u8>),
+    /// Only a release. We look at which contexts it accepted, and with which of these transfer
+    /// syntaxes if there are some.
+    Look(&'static [&'static str]),
 }
 
 pub struct Case {
@@ -103,13 +112,13 @@ pub struct Case {
 }
 
 /// The items of an A-ASSOCIATE-RQ.
-struct Items {
-    application: Vec<u8>,
-    contexts: Vec<u8>,
-    user: Vec<u8>,
+pub struct Items {
+    pub application: Vec<u8>,
+    pub contexts: Vec<u8>,
+    pub user: Vec<u8>,
 }
 
-fn names(abstract_syntax: &[u8], transfer_syntaxes: &[&[u8]]) -> Vec<u8> {
+pub fn names(abstract_syntax: &[u8], transfer_syntaxes: &[&[u8]]) -> Vec<u8> {
     let syntaxes = transfer_syntaxes.iter().map(|it| item(TRANSFER_SYNTAX, it));
     [
         item(ABSTRACT_SYNTAX, abstract_syntax),
@@ -118,7 +127,7 @@ fn names(abstract_syntax: &[u8], transfer_syntaxes: &[&[u8]]) -> Vec<u8> {
     .concat()
 }
 
-fn context(id: u8, parts: &[u8]) -> Vec<u8> {
+pub fn context(id: u8, parts: &[u8]) -> Vec<u8> {
     item(OFFERED, &[&[id, 0, 0, 0], parts].concat())
 }
 
@@ -126,23 +135,23 @@ fn verification() -> Vec<u8> {
     names(VERIFICATION.as_bytes(), &[IMPLICIT.as_bytes()])
 }
 
-fn maximum(length: u32) -> Vec<u8> {
+pub fn maximum(length: u32) -> Vec<u8> {
     item(MAXIMUM_LENGTH, &length.to_be_bytes())
 }
 
-fn class_uid() -> Vec<u8> {
+pub fn class_uid() -> Vec<u8> {
     item(CLASS_UID, OUR_CLASS_UID.as_bytes())
 }
 
-fn version_name() -> Vec<u8> {
+pub fn version_name() -> Vec<u8> {
     item(VERSION_NAME, b"DAMSEL_E2E")
 }
 
-fn user(parts: &[Vec<u8>]) -> Vec<u8> {
+pub fn user(parts: &[Vec<u8>]) -> Vec<u8> {
     item(USER_INFORMATION, &parts.concat())
 }
 
-fn usual() -> Items {
+pub fn usual() -> Items {
     Items {
         application: item(APPLICATION_CONTEXT, CONTEXT_NAME.as_bytes()),
         contexts: context(1, &verification()),
@@ -159,6 +168,12 @@ fn fields(pacs: &Pacs, version: u16, reserved: u8) -> Vec<u8> {
         &[reserved; 32],
     ]
     .concat()
+}
+
+/// An A-ASSOCIATE-RQ with these items.
+pub fn request(pacs: &Pacs, items: &[Vec<u8>]) -> Vec<u8> {
+    let contents = [fields(pacs, 1, 0), items.concat()].concat();
+    pdu(REQUEST, &contents)
 }
 
 /// A C-ECHO.
@@ -199,10 +214,7 @@ fn pieces(length: usize) -> Vec<u8> {
 }
 
 pub fn cases(pacs: &Pacs) -> Vec<Case> {
-    let request = |items: &[Vec<u8>]| {
-        let contents = [fields(pacs, 1, 0), items.concat()].concat();
-        pdu(REQUEST, &contents)
-    };
+    let request = |items: &[Vec<u8>]| request(pacs, items);
     let normal = || {
         let it = usual();
         request(&[it.application, it.contexts, it.user])
@@ -828,5 +840,6 @@ pub fn cases(pacs: &Pacs) -> Vec<Case> {
         )
     });
     cases.extend(order::cases(&normal(), &echo_pdu()));
+    cases.extend(offers::cases(pacs, &echo_pdu()));
     cases
 }

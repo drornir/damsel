@@ -4,9 +4,12 @@
 //! Orthanc and dcmqrscp are alike, because both use DCMTK.
 
 use super::{
-    Ending::{self, Aborted, Closed, NoContexts, Rejected, Released, Silent, Works},
+    Ending::{
+        self, Aborted, Closed, NoContexts, Refused, Rejected, Released, Silent, Takes, TakesAll,
+        Works,
+    },
     Rule,
-    inspect::{COPIED, EVEN, RESERVED},
+    inspect::{COPIED, EVEN, OPTIONS, REFUSED_SYNTAX, RESERVED},
 };
 use crate::pacs::PacsName;
 
@@ -58,6 +61,19 @@ pub fn endings(name: PacsName) -> &'static [(&'static str, Ending)] {
             ("data after a release", Closed),
             ("a second request after a release", Closed),
             ("an unknown PDU after a release", Closed),
+            ("an unknown calling AE title", Works),
+            ("an empty calling AE title", Works),
+            ("a calling AE title with a backslash", Works),
+            ("a maximum length of 7 from an unknown AE title", Works),
+            ("images in Big Endian", Refused(4)),
+            ("an unknown SOP class", Refused(3)),
+            ("a private SOP class", Refused(3)),
+            ("images in Encapsulated Uncompressed", Refused(4)),
+            ("images in Deflated", Refused(4)),
+            ("images in JPEG 2000", Refused(4)),
+            ("videos", Refused(4)),
+            ("images in Deflated Image Frame", Refused(4)),
+            ("gets another application context", Works),
         ],
         PacsName::Orthanc => &[
             ("an unknown PDU instead of a request", Closed),
@@ -110,6 +126,27 @@ pub fn endings(name: PacsName) -> &'static [(&'static str, Ending)] {
                 "gets a piece of a message after it asked for the release",
                 Closed,
             ),
+            ("the called AE title in lower case", Works),
+            ("another called AE title", Works),
+            ("an empty called AE title", Silent),
+            ("an unknown calling AE title", Works),
+            ("two unknown AE titles", Works),
+            ("a maximum length of 7 from an unknown AE title", Silent),
+            (
+                "Big Endian before Implicit VR Little Endian",
+                Takes("1.2.840.10008.1.2.2"),
+            ),
+            (
+                "images in Big Endian, and in Little Endian in another context",
+                TakesAll,
+            ),
+            ("an unknown SOP class", Refused(3)),
+            ("a private SOP class", Refused(3)),
+            ("images that only point to their pixels", Aborted(0, 0)),
+            ("images in Encapsulated Uncompressed", Refused(3)),
+            ("videos", Refused(3)),
+            ("images in Deflated Image Frame", Refused(3)),
+            ("gets another application context", Works),
         ],
         PacsName::Dcmqrscp => &[
             ("an unknown PDU instead of a request", Closed),
@@ -167,6 +204,44 @@ pub fn endings(name: PacsName) -> &'static [(&'static str, Ending)] {
                 "gets a piece of a message after it asked for the release",
                 Closed,
             ),
+            ("spaces before the AE titles", Rejected(1, 1, 7)),
+            ("an unknown calling AE title", Works),
+            ("an empty calling AE title", Closed),
+            ("a calling AE title with a backslash", Works),
+            (
+                "another application context for an unknown AE title",
+                Rejected(2, 1, 2),
+            ),
+            (
+                "a maximum length of 7 from an unknown AE title",
+                Aborted(0, 0),
+            ),
+            (
+                "Implicit before Explicit VR Little Endian",
+                Takes("1.2.840.10008.1.2.1"),
+            ),
+            (
+                "Big Endian before Implicit VR Little Endian",
+                Takes("1.2.840.10008.1.2.2"),
+            ),
+            (
+                "images in Big Endian, and in Little Endian in another context",
+                TakesAll,
+            ),
+            ("an unknown SOP class", Refused(3)),
+            ("a private SOP class", Refused(3)),
+            ("images that only point to their pixels", Refused(3)),
+            ("images in Encapsulated Uncompressed", Refused(3)),
+            ("images in Deflated", Refused(3)),
+            ("images in JPEG", Refused(3)),
+            ("images in JPEG-LS", Refused(3)),
+            ("images in JPEG 2000", Refused(3)),
+            ("images in HTJ2K", Refused(3)),
+            ("images in JPEG XL", Refused(3)),
+            ("videos", Refused(3)),
+            ("images in RLE", Refused(3)),
+            ("images in Deflated Image Frame", Refused(3)),
+            ("gets another application context", Works),
         ],
     }
 }
@@ -174,7 +249,7 @@ pub fn endings(name: PacsName) -> &'static [(&'static str, Ending)] {
 /// The rules for what one sends that it breaks.
 pub fn broken_rules(name: PacsName) -> &'static [Rule] {
     match name {
-        PacsName::Dcm4chee => &[COPIED, EVEN],
-        PacsName::Orthanc | PacsName::Dcmqrscp => &[COPIED, RESERVED],
+        PacsName::Dcm4chee => &[COPIED, EVEN, OPTIONS],
+        PacsName::Orthanc | PacsName::Dcmqrscp => &[COPIED, RESERVED, REFUSED_SYNTAX],
     }
 }

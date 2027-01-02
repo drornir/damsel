@@ -106,6 +106,13 @@ does with every forbidden PDU is in
 | dcm4chee | Now and then counts an image both as completed and as remaining in a pending C-MOVE answer |
 | dcm4chee | Splits messages into pieces of odd length, and takes a P-DATA-TF over its own maximum length |
 | Orthanc | Ends a C-MOVE that matches nothing with a failure. dcm4chee and `dcmqrscp` say success |
+| All three | Take anyone's calling AE title, as they are set up here. Only Orthanc turns down an empty one and one with a backslash as it should |
+| Orthanc | Takes any called AE title |
+| `dcmqrscp` | Doesn't know its own AE title with spaces before it |
+| `dcmqrscp` | Picks Explicit VR Little Endian, even if it isn't offered first |
+| DCMTK | Refuses images in a transfer syntax that it doesn't take with result 3 instead of 4, and leaves the name out of every refusal |
+| dcm4chee | Answers the options of an association request, such as the asynchronous operations window |
+| All three | As requester, go on if the answer has another application context, where an A-ABORT is due |
 | Orthanc, `dcmqrscp` | Accept Explicit VR Big Endian, even where Implicit VR Little Endian is offered too. dcm4chee refuses it |
 | All three | Refuse SOP classes that they don't know, as they are set up here |
 | `dcmqrscp` | Answers a search with unsupported optional keys with FF00, where FF01 is due |
