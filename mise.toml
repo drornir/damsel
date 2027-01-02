@@ -1,0 +1,25 @@
+# Dev tools and tasks. Rust itself is pinned in rust-toolchain.toml.
+# Set up with `mise trust && mise install cargo-deny`.
+
+[settings]
+# Otherwise `mise run` first installs whatever is missing from your global config.
+task.run_auto_install = false
+
+[tools]
+cargo-deny = "0.22.3"
+
+[tasks.fmt]
+run = "cargo fmt --all --check"
+
+[tasks.clippy]
+run = "cargo clippy --workspace --all-targets --locked -- -D warnings"
+
+[tasks.test]
+run = "cargo test --workspace --locked"
+
+[tasks.deny]
+run = "cargo deny --locked check"
+
+[tasks.check]
+description = "Everything that must pass before a merge"
+depends = ["fmt", "clippy", "test", "deny"]

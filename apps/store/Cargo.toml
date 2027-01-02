@@ -8,3 +8,6 @@ repository.workspace = true
 
 [dependencies]
 damsel-storage.workspace = true
+
+[lints]
+workspace = true
