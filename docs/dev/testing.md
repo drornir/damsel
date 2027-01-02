@@ -42,11 +42,13 @@ design, and a checker tries them all. Write one before coding something where se
 act at once and can fail at any moment, such as a connection or a write that must survive a
 crash. It is no help with reading bytes or with speed.
 
+- **The model is the specification.** Don't repeat in a page what it says. Explain it in
+  comments, and link to it.
 - `mise run model` checks the [DICOM connection](../../crates/dimse/model/connection.qnt).
-  It isn't part of `mise run check`. Its tools take about 750 MB, and come with the first
-  run. Give it an expression to ask a question: `mise run model 'bothDone'`.
-- A passing model needs planted faults as much as a test does: `mise run model faults`.
-- A model lives next to the code that it plans. Say in it what it leaves out.
+  It isn't part of `mise run check`. Its tools come with the first run.
+- A passing model needs planted faults as much as a test does. After changing one, break a
+  few lines and see that it fails.
+- It lives next to the code that it plans. Say in it what it leaves out.
 - It checks the design, not the code. Nothing compares the two yet.
 - Why Quint and not TLA+: it has types, reads like code, and is checked by the same checker,
   TLC. In a trial both found the same planted bugs. TLA+ is better at showing that a detailed

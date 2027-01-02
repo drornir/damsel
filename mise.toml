@@ -57,7 +57,15 @@ depends = ["fmt", "clippy", "lints", "test", "deny"]
 # Not part of `check`, because it is only for planning. `mise exec` installs its tools when it
 # first runs. With `tools` here, `run_auto_install = false` would keep them from being installed.
 [tasks.model]
-description = "Check the Quint model of the DICOM connection. `mise run model faults` checks the check"
+description = "Try every order of events on the Quint model of the DICOM connection"
 run = """
-mise exec node@24 java@temurin-25 npm:@informalsystems/quint@0.35.1 -- \
-    python3 -B crates/dimse/model/check.py"""
+model=$PWD/crates/dimse/model/connection.qnt
+out=$PWD/target/model
+mkdir -p "$out/.tlaplus" && cd "$out"
+# The checkers send usage statistics, unless the home directory says no.
+echo NO_STATISTICS > .tlaplus/esc.txt
+export JAVA_TOOL_OPTIONS="-Duser.home=$out"
+mise exec github:quint-co/quint@0.35.1 java@temurin-25 -- sh -c '
+    quint test "$0" && quint verify --backend tlc --temporal everyConnectionEnds "$0"
+' "$model"
+"""
