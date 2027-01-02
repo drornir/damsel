@@ -25,3 +25,17 @@ same ones.
 
 Say what a pass doesn't cover in the pull request. In the harness, `liar.rs` is the fake
 PACS that does all this: a new check there needs a fault that it catches.
+
+## Models
+
+Tests try a few orders of events. A model in [Quint](https://quint.sh) describes a
+design, and a checker tries them all. Write one before coding something where several sides
+act at once and can fail at any moment, such as a connection or a write that must survive a
+crash. It is no help with reading bytes or with speed.
+
+- `mise run model` checks the [DICOM connection](../../crates/dimse/model/connection.qnt).
+  It isn't part of `mise run check`. Its tools take about 750 MB, and come with the first
+  run. Give it an expression to ask a question: `mise run model 'bothDone'`.
+- A passing model needs planted faults as much as a test does: `mise run model faults`.
+- A model lives next to the code that it plans. Say in it what it leaves out.
+- It checks the design, not the code. Nothing compares the two yet.
