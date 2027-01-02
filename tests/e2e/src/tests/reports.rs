@@ -1303,7 +1303,7 @@ fn says_what_was_tested() {
     }
     let (_, page) = views(&[results_of(all_passed())], &[]);
     for part in [
-        "<dd>Unknown version, not the one of e2e/pacs</dd>",
+        "<dd>Unknown version, not the one of tests/e2e/pacs</dd>",
         "<dd>nothing. This can be",
     ] {
         assert!(page.contains(part), "{part}");

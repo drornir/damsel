@@ -27,4 +27,4 @@ rules, and write them in our own words. Don't copy its text, figures or tables.
 
 Real images must be public, de-identified by their publisher, and under a license that
 allows any use, such as CC BY. They stay out of the repository: the harness downloads
-them. Each needs its credit in [real-images.txt](../../e2e/real-images.txt).
+them. Each needs its credit in [real-images.txt](../../tests/e2e/real-images.txt).

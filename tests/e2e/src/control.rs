@@ -72,13 +72,13 @@ fn run(command: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// The PACS as it runs from `e2e/pacs`.
+/// The PACS as it runs from `tests/e2e/pacs`.
 #[derive(Clone)]
 pub struct Compose {
     pacs: PacsName,
     /// The program.
     docker: PathBuf,
-    /// `e2e/pacs`.
+    /// `tests/e2e/pacs`.
     dir: PathBuf,
 }
 
@@ -128,7 +128,7 @@ impl Compose {
         self.docker(doing, &mut command).map(drop)
     }
 
-    /// Fails if the files in `e2e/pacs` aren't those that the harness was built with.
+    /// Fails if the files in `tests/e2e/pacs` aren't those that the harness was built with.
     /// Others could delete what isn't ours, and run what the results don't tell.
     fn check_files(&self) -> Result<(), Error> {
         let (_, files) = setup::files(self.pacs);

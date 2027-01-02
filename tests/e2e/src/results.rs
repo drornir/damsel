@@ -67,7 +67,7 @@ pub struct Pacs {
     /// what really ran. It can be the name and version of a library that the PACS is made
     /// with. `None` if it accepted none.
     pub implementation: Option<Implementation>,
-    /// From `e2e/pacs`, if the PACS is where that puts it. Unless it is certain, we don't
+    /// From `tests/e2e/pacs`, if the PACS is where that puts it. Unless it is certain, we don't
     /// see whether that is what runs there. `None` means that version and settings are
     /// unknown.
     pub setup: Option<Setup>,

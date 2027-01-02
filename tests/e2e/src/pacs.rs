@@ -121,7 +121,7 @@ impl AcceptedKind {
 }
 
 impl Pacs {
-    /// The PACS as it runs from `e2e/pacs`.
+    /// The PACS as it runs from `tests/e2e/pacs`.
     pub fn profile(name: PacsName) -> Self {
         let (addr, called_ae) = match name {
             PacsName::Dcm4chee => ("127.0.0.1:11112", "DCM4CHEE"),

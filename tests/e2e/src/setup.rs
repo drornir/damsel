@@ -1,4 +1,4 @@
-//! How `e2e/pacs` sets up each PACS.
+//! How `tests/e2e/pacs` sets up each PACS.
 
 use std::collections::BTreeMap;
 
@@ -14,7 +14,7 @@ pub struct Setup {
     /// passwords.
     pub files: BTreeMap<String, String>,
     /// Whether the harness started the PACS itself, without any data, so that this is what
-    /// ran. Otherwise it's only how `e2e/pacs` would start it.
+    /// ran. Otherwise it's only how `tests/e2e/pacs` would start it.
     #[serde(default)]
     pub is_certain: bool,
 }

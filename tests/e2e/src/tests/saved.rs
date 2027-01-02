@@ -172,7 +172,7 @@ fn passed() {
     let pacs = &run.results.pacs[0];
     assert_eq!(pacs.name, PacsName::Orthanc);
     assert_eq!(pacs.called_ae.to_string(), "ORTHANC");
-    // The fake PACS is made with dicom-rs. It isn't the one of e2e/pacs.
+    // The fake PACS is made with dicom-rs. It isn't the one of tests/e2e/pacs.
     let implementation = pacs.implementation.as_ref().unwrap();
     let text = |text: &Option<Text>| text.as_ref().unwrap().to_string();
     assert_eq!(
@@ -454,7 +454,7 @@ fn hides_who_ran_it_and_where() {
         ),
         (
             format!("'{}/pacs/orthanc/compose.yaml'", env!("CARGO_MANIFEST_DIR")),
-            "'e2e/pacs/orthanc/compose.yaml'",
+            "'tests/e2e/pacs/orthanc/compose.yaml'",
         ),
         (format!("/tmp/{user}/a"), "/tmp/[user]/a"),
         (format!("x{user}x"), &format!("x{user}x")),
@@ -951,8 +951,8 @@ fn default_paths() {
     let (path, shown) = default_path("orthanc-find");
     assert!(path.ends_with(&shown), "{}", path.display());
     let shown = shown.to_str().unwrap();
-    assert!(shown.starts_with("e2e/results/2"), "{shown}");
+    assert!(shown.starts_with("tests/e2e/results/2"), "{shown}");
     assert!(shown.contains("-orthanc-find-") && shown.ends_with(".json"));
-    let ignored = include_str!("../../../.gitignore");
-    assert!(ignored.lines().any(|line| line == "/e2e/results/"));
+    let ignored = include_str!("../../../../.gitignore");
+    assert!(ignored.lines().any(|line| line == "/tests/e2e/results/"));
 }

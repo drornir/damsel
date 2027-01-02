@@ -59,7 +59,7 @@ depends = ["fmt", "clippy", "lints", "test", "deny"]
 [tasks.model]
 description = "Try every order of events on the Quint model of the DICOM connection"
 run = """
-model=$PWD/crates/dimse/model/connection.qnt
+model=$PWD/tla/dimse/connection.qnt
 out=$PWD/target/model
 mkdir -p "$out/.tlaplus" && cd "$out"
 # The checkers send usage statistics, unless the home directory says no.

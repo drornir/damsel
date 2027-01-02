@@ -42,7 +42,7 @@ impl Private {
         let path = |path: PathBuf| path.to_string_lossy().into_owned();
         // The longest first, as they can contain each other.
         let machine = [
-            (Some(env!("CARGO_MANIFEST_DIR").to_owned()), "e2e"),
+            (Some(env!("CARGO_MANIFEST_DIR").to_owned()), "tests/e2e"),
             (home.clone().map(path), "~"),
             (host, "[host]"),
             (short_host, "[host]"),
