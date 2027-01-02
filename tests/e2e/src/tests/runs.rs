@@ -244,7 +244,9 @@ fn parse(args: &[&str]) -> Result<Args, clap::Error> {
 /// These checks, with little to do in each.
 fn small(names: &[&str]) -> (Vec<Single>, Options) {
     let args = ["--no-real-images", "all", "--rounds", "1"];
-    let args = args.iter().chain(&["--scanners", "2", "--images", "3"]);
+    let args = args
+        .iter()
+        .chain(&["--scanners", "2", "--images", "3", "--size", "129"]);
     let args = parse(&Vec::from_iter(args.copied())).unwrap();
     let Command::All(how) = args.command else {
         panic!("{args:?}")
@@ -318,12 +320,14 @@ fn checks_every_pacs() {
         let load = Settings::Load {
             scanners: vec![2],
             images_per_scanner: 3,
+            image_size: 129,
             listen,
         };
         assert_eq!(pacs.checks[3].settings, crash);
         assert_eq!(pacs.checks[4].settings, load);
         assert_eq!(pacs.checks[3].numbers.rounds.len(), 1);
         assert_eq!(pacs.checks[4].numbers.loads[0].images, 6);
+        assert_eq!(pacs.checks[4].numbers.loads[0].image_bytes, 129 * 129 * 2);
 
         let said = ran.lines.iter();
         let said = said.filter_map(|line| line.strip_prefix(&format!("{}: ", pacs.name)));

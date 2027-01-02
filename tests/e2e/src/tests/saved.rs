@@ -646,6 +646,18 @@ fn reads_old_files() {
     assert!(json != old && !old.contains("is_certain"), "{json}");
     fs::write(&path, old).unwrap();
     assert_eq!(Results::read(&path).unwrap(), results);
+
+    // All images had the same size.
+    let load = |image_size| Settings::Load {
+        scanners: vec![1],
+        images_per_scanner: 2,
+        image_size,
+        listen: Private::new().text(""),
+    };
+    let json = serde_json::to_string(&load(4096)).unwrap();
+    let old = json.replace(r#""image_size":4096,"#, "");
+    assert_ne!(json, old);
+    assert_eq!(serde_json::from_str::<Settings>(&old).unwrap(), load(512));
 }
 
 #[test]

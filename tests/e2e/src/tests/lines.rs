@@ -181,6 +181,7 @@ fn describes_every_step() {
     let load = Settings::Load {
         scanners: vec![1, 10],
         images_per_scanner: 20,
+        image_size: 512,
         listen,
     };
     let find = Settings::Find { real_images: true };

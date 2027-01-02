@@ -77,6 +77,7 @@ fn accept(socket: TcpStream) -> Association {
 }
 
 fn try_accept(socket: TcpStream) -> Result<Association, association::Error> {
+    dimse::send_at_once(&socket);
     ServerAssociationOptions::new()
         .accept_any()
         .with_transfer_syntax(uids::IMPLICIT_VR_LITTLE_ENDIAN)

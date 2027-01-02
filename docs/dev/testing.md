@@ -37,6 +37,16 @@ runs every check on it, deletes it, and sums up. It needs Docker and about 6 min
 it after a change to what the checks send, expect or count, as the tests only know fake
 PACSs. `--help` has the rest.
 
+Two more are worth it now and then, such as before a release or after a change to sockets or
+buffers:
+
+- **Large images:** `all --scanners 1,4 --images 5 --size 4096` sends images of 34 MB. With
+  `--size 16384` they have 0.5 GB, which is too much for dcmqrscp: its settings allow 1 GB for
+  each study.
+- **Linux:** `mise run test-linux` runs all tests in a Linux container. Don't edit files while it
+  runs, as it reads them from your checkout. What it builds takes about 1.2 GB, and
+  `docker volume rm damsel-linux-cargo damsel-linux-target` deletes that.
+
 ## Models
 
 Tests try a few orders of events. A model in [Quint](https://quint.sh) describes a

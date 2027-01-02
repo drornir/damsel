@@ -25,16 +25,20 @@ use crate::{
 };
 
 /// Width and height in pixels, as in most CT images.
-const SIZE: u16 = if cfg!(test) { 128 } else { 512 };
+pub const SIZE: u16 = if cfg!(test) { 128 } else { 512 };
 
-/// Of the pixels of an image.
-pub const IMAGE_BYTES: usize = SIZE as usize * SIZE as usize * 2;
+/// The number of bytes in the pixels of an image with this width and height.
+pub fn image_bytes(size: u16) -> usize {
+    usize::from(size) * usize::from(size) * 2
+}
 
 /// A series in a study of its own, of a patient of its own.
 pub struct Scan {
     /// Of the patient, study and series.
     elements: Vec<Element>,
     images: Vec<Sent>,
+    /// Width and height of the images in pixels.
+    size: u16,
     /// Whether an earlier check found something wrong.
     is_wrong: bool,
 }
@@ -46,7 +50,7 @@ struct Sent {
 }
 
 impl Scan {
-    pub fn new() -> Self {
+    pub fn new(size: u16) -> Self {
         let run = &Uuid::new_v4().simple().to_string().to_uppercase()[..12];
         Self {
             elements: vec![
@@ -65,6 +69,7 @@ impl Scan {
                 text(tags::MODALITY, VR::CS, "CT"),
             ],
             images: Vec::new(),
+            size,
             is_wrong: false,
         }
     }
@@ -125,9 +130,9 @@ impl Scan {
     fn image(&self, number: usize, sent: &Sent) -> Image {
         let uid = sent.instance_uid.clone();
         let pixels = Pixels {
-            size: SIZE,
+            size: self.size,
             bits: 16,
-            bytes: noise(&uid),
+            bytes: noise(&uid, image_bytes(self.size)),
         };
         let mut image = Image::new(uid, number, self.elements.iter().cloned(), pixels);
         image.reply = sent.reply;
@@ -137,21 +142,22 @@ impl Scan {
 
 /// Pixels that are different in every image and in every part of it, so that no block
 /// can get lost or end up elsewhere without being noticed.
-fn noise(instance_uid: &str) -> Vec<u8> {
+fn noise(instance_uid: &str, length: usize) -> Vec<u8> {
     let seed = instance_uid.bytes().fold(0_u64, |seed, byte| {
         seed.wrapping_mul(31).wrapping_add(byte.into())
     });
-    let mut bytes = Vec::with_capacity(IMAGE_BYTES);
+    let mut bytes = Vec::with_capacity(length);
     // SplitMix64. A plain loop, because iterators are slow in a debug build, and that shows
     // in the results of a load.
     let mut state = seed;
-    while bytes.len() < IMAGE_BYTES {
+    while bytes.len() < length {
         state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut number = state;
         number = (number ^ (number >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         number = (number ^ (number >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         bytes.extend_from_slice(&(number ^ (number >> 31)).to_le_bytes());
     }
+    bytes.truncate(length);
     bytes
 }
 
@@ -296,8 +302,8 @@ fn compare(
 const FEW: usize = 3;
 
 /// Sends a few images, which the PACS should confirm.
-pub fn send_few(pacs: &Pacs, output: &mut Output) -> Result<Scan, Error> {
-    let mut scan = Scan::new();
+pub fn send_few(pacs: &Pacs, size: u16, output: &mut Output) -> Result<Scan, Error> {
+    let mut scan = Scan::new(size);
     let mut wrong = Vec::new();
     let sent = associate(pacs, SOP_CLASS, |association| {
         for _ in 0..FEW {
@@ -320,10 +326,11 @@ pub fn send_few(pacs: &Pacs, output: &mut Output) -> Result<Scan, Error> {
 pub fn rehearse(
     pacs: &Pacs,
     receiver: &Receiver,
+    size: u16,
     output: &mut Output,
 ) -> Result<Option<Scan>, Error> {
     output.stage(Stage::Rehearsal);
-    let mut scan = send_few(pacs, output)?;
+    let mut scan = send_few(pacs, size, output)?;
     check(
         pacs,
         receiver,

@@ -10,14 +10,19 @@ use results::{Numbers, Outcome, ProblemKind, Stage};
 
 /// Sends to the PACS from 1 and then from 4 scanners, 5 images each.
 fn load(faults: Faults) -> Said {
+    load_of_size(faults, scan::SIZE)
+}
+
+fn load_of_size(faults: Faults, size: u16) -> Said {
     let Archive { pacs, receiver, .. } = &Archive::start(faults);
     let settings = Settings::Load {
         scanners: vec![1, 4],
         images_per_scanner: 5,
+        image_size: size,
         listen: Private::new().text("127.0.0.1:0"),
     };
     let said = listen(pacs, settings, |output| {
-        load::run(pacs, receiver, &[1, 4], 5, output)
+        load::run(pacs, receiver, &[1, 4], 5, size, output)
     });
     assert!(said.error.is_none(), "{said:?}");
     said
@@ -59,6 +64,35 @@ fn takes_everything() {
     assert_eq!(numbers.loads.len(), 2);
 }
 
+/// A PACS that breaks only images of more than 100 KB.
+#[test]
+fn finds_what_only_goes_wrong_with_large_images() {
+    let faults = Faults {
+        store: |images, mut image| {
+            let pixels = image.dataset.element(tags::PIXEL_DATA).unwrap();
+            let mut bytes = pixels.to_bytes().unwrap().into_owned();
+            if let Some(byte) = bytes.get_mut(100_000) {
+                *byte ^= 1;
+            }
+            let pixels = PrimitiveValue::U8(bytes.into());
+            image
+                .dataset
+                .put_element(DataElement::new(tags::PIXEL_DATA, VR::OW, pixels));
+            keep(images, image);
+            Some(0)
+        },
+        ..NO_FAULTS
+    };
+    assert!(load(faults).wrong.is_empty());
+    let said = load_of_size(faults, 300);
+    assert!(!said.wrong.is_empty(), "{said:?}");
+    assert_eq!(said.check.outcome, Outcome::Failed);
+
+    let said = load_of_size(NO_FAULTS, 300);
+    assert!(said.wrong.is_empty(), "{said:?}");
+    assert_eq!(said.check.numbers.loads[0].image_bytes, 300 * 300 * 2);
+}
+
 /// Sending can take minutes.
 #[test]
 fn says_what_it_does_before_it_sends() {
@@ -73,7 +107,15 @@ fn says_what_it_does_before_it_sends() {
     };
     let mut output = Output::new(&archive.pacs, &|_| {});
     output.watch = &watch;
-    load::run(&archive.pacs, &archive.receiver, &[1, 4], 5, &mut output).unwrap();
+    load::run(
+        &archive.pacs,
+        &archive.receiver,
+        &[1, 4],
+        5,
+        scan::SIZE,
+        &mut output,
+    )
+    .unwrap();
     let expected = [
         (Some(Stage::Rehearsal), 0),
         (Some(Stage::Scanners(1)), 3),
