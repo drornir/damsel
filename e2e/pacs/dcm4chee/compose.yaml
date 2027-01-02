@@ -1,0 +1,61 @@
+# dcm4chee, as a PACS for the harness to test. From this directory:
+#   docker compose up -d --wait   start, and wait until it takes images
+#   docker compose down -v        stop and delete everything
+name: damsel-dcm4chee
+
+services:
+  ldap:
+    image: dcm4che/slapd-dcm4chee:2.6.15-36.0
+    volumes:
+      - ldap-data:/var/lib/openldap/openldap-data
+      - ldap-config:/etc/openldap/slapd.d
+    healthcheck:
+      # slapd opens its port before the archive's configuration is loaded, so
+      # look for a user, which the image loads after that.
+      test: ldapsearch -xLLL -H ldap://localhost -D cn=admin,dc=dcm4che,dc=org -w secret -b dc=dcm4che,dc=org uid=root dn | grep -q uid=root
+      start_period: 1m
+      start_interval: 1s
+
+  db:
+    image: dcm4che/postgres-dcm4chee:18.6-36
+    environment: &db-env
+      POSTGRES_DB: pacsdb
+      POSTGRES_USER: pacs
+      POSTGRES_PASSWORD: pacs
+    volumes:
+      - db:/var/lib/postgresql
+    healthcheck:
+      # Over TCP, because the server that runs the init scripts only listens on
+      # the Unix socket.
+      test: pg_isready -h 127.0.0.1 -U pacs -d pacsdb
+      start_period: 1m
+      start_interval: 1s
+
+  arc:
+    image: dcm4che/dcm4chee-arc-psql:5.36.0
+    environment: *db-env
+    depends_on:
+      ldap:
+        condition: service_healthy
+      db:
+        condition: service_healthy
+    ports:
+      - 127.0.0.1:11112:11112 # DICOM, AE title DCM4CHEE
+      - 127.0.0.1:8080:8080 # DICOMweb at /dcm4chee-arc/aets/DCM4CHEE/rs, UI at /dcm4chee-arc/ui2
+    volumes:
+      - arc:/opt/wildfly/standalone # includes the stored images
+    healthcheck:
+      # The POST makes the archive open a DICOM connection to itself and send a
+      # C-ECHO. It answers 200 even when the echo fails, so check the result.
+      test: >-
+        curl -fs 'http://localhost:8080/dcm4chee-arc/aets/DCM4CHEE/rs/studies?limit=1' &&
+        curl -fs -X POST http://localhost:8080/dcm4chee-arc/aets/DCM4CHEE/dimse/DCM4CHEE |
+        grep -q '"result":"0"'
+      start_period: 3m
+      start_interval: 1s
+
+volumes:
+  ldap-data:
+  ldap-config:
+  db:
+  arc:
