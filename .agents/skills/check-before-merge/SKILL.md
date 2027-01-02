@@ -12,3 +12,5 @@ metadata:
   if none fits.
 - `skill-gardener` and `docs-dev-gardener` ran over the change and what you
   learned making it. Fixes go in the same pull request.
+- The title and description are edited to match what the pull request does now, not
+  what it set out to do. Do this last.
