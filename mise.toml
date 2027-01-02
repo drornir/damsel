@@ -16,7 +16,31 @@ python = "3.14"
 run = "cargo fmt --all --check"
 
 [tasks.clippy]
-run = "cargo clippy --workspace --all-targets --locked -- -D warnings"
+run = [
+    # The apps and libraries themselves, without their tests.
+    "cargo clippy --workspace --locked -- -D warnings",
+    # Again with the tests, which may do more. These lints have no setting for that in
+    # clippy.toml. `missing_const_for_fn` would ask for a const `main` in empty apps.
+    """
+    cargo clippy --workspace --all-targets --locked -- -D warnings \
+        -A clippy::arithmetic_side_effects \
+        -A clippy::disallowed_macros \
+        -A clippy::disallowed_methods \
+        -A clippy::missing_const_for_fn \
+        -A clippy::panic_in_result_fn \
+        -A clippy::string_slice \
+        -A clippy::unreachable \
+        -A clippy::unwrap_in_result
+    """,
+]
+
+# Clippy doesn't see an `#![allow]` with a reason, nor a package that forgot the lints.
+# Both would switch the rules off.
+[tasks.lints]
+run = [
+    "! git grep --untracked -nE '#!\\[(allow|cfg_attr.*allow)\\(' -- crates apps",
+    "! git grep --untracked -L '^\\[lints\\]$' -- 'crates/*/Cargo.toml' 'apps/*/Cargo.toml'",
+]
 
 [tasks.test]
 run = "cargo test --workspace --locked"
@@ -26,4 +50,4 @@ run = "cargo deny --locked check"
 
 [tasks.check]
 description = "Everything that must pass before a merge"
-depends = ["fmt", "clippy", "test", "deny"]
+depends = ["fmt", "clippy", "lints", "test", "deny"]

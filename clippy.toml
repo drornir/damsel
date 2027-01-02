@@ -1,1 +1,38 @@
+# Tests may panic. These cover `#[test]` functions and everything under `#[cfg(test)]`.
+# For helper functions in `tests/*.rs`, start the file with `#![cfg(test)]`.
+# Lints without such a setting are switched off for tests in mise.toml.
+allow-dbg-in-tests = true
+allow-expect-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-panic-in-tests = true
+allow-print-in-tests = true
 allow-unwrap-in-tests = true
+
+# What panics without having a lint of its own, and has a replacement that doesn't. Add
+# what you come across, and see it fail once: clippy can ignore a misspelled path.
+disallowed-macros = [
+    { path = "std::assert", reason = "return an error" },
+    { path = "std::assert_eq", reason = "return an error" },
+    { path = "std::assert_ne", reason = "return an error" },
+    { path = "std::debug_assert", reason = "return an error" },
+    { path = "std::debug_assert_eq", reason = "return an error" },
+    { path = "std::debug_assert_ne", reason = "return an error" },
+]
+disallowed-methods = [
+    { path = "slice::split_at", reason = "use `split_at_checked`" },
+    { path = "slice::split_at_mut", reason = "use `split_at_mut_checked`" },
+    { path = "str::split_at", reason = "use `split_at_checked`" },
+    { path = "str::split_at_mut", reason = "use `split_at_mut_checked`" },
+    { path = "std::cell::RefCell::borrow", reason = "use `try_borrow`" },
+    { path = "std::cell::RefCell::borrow_mut", reason = "use `try_borrow_mut`" },
+    { path = "std::thread::spawn", reason = "use `thread::Builder`" },
+    { path = "std::thread::Scope::spawn", reason = "use `thread::Builder`" },
+    { path = "std::process::abort", reason = "ends every connection" },
+    # Overflow. Use `try_fold` with `checked_add` or `checked_mul`.
+    "std::iter::Iterator::sum",
+    "std::iter::Iterator::product",
+    # Overflow. Use `checked_pow` and `checked_abs`, or `unsigned_abs`.
+    "i8::pow", "i16::pow", "i32::pow", "i64::pow", "i128::pow", "isize::pow",
+    "u8::pow", "u16::pow", "u32::pow", "u64::pow", "u128::pow", "usize::pow",
+    "i8::abs", "i16::abs", "i32::abs", "i64::abs", "i128::abs", "isize::abs",
+]
