@@ -46,7 +46,7 @@ needs real protection needs TLS.
 | DIMSE-NEG-007 | Damsel must never send an AE title that is empty, longer than 16 characters, or has characters other than printable ASCII without the backslash. | PS3.5 6.2 |
 | DIMSE-NEG-008 | A received AE title that is empty or has other characters must be treated as unknown. | Damsel, proposed |
 | DIMSE-NEG-009 | The called AE title must be checked against our own. Damsel can have several. | PS3.8 7.1.1.4, C.2 |
-| DIMSE-NEG-010 | The calling AE title must be checked against the known systems. That list belongs to `crates/directory`. Whether unknown ones may connect is a basic setting. | PS3.8 7.1.1.3, Damsel, proposed |
+| DIMSE-NEG-010 | The calling AE title must be checked against the known systems. That list belongs to `crates/directory`. Unknown ones must be rejected by default, and a basic setting allows them. | PS3.8 7.1.1.3, Damsel, decided |
 
 ## Presentation contexts
 
@@ -121,7 +121,7 @@ Transfer syntaxes, for storing. For searches and moves, the first two are enough
 
 | ID | Requirement | From |
 | --- | --- | --- |
-| DIMSE-NEG-028 | For storing, Damsel must accept these transfer syntaxes, even those that it can't decompress. It keeps the bytes as they came, and refusing would lose the image. | Damsel, proposed |
+| DIMSE-NEG-028 | For storing, Damsel must accept these transfer syntaxes, even those that it can't decompress. It keeps the bytes as they came, and refusing would lose the image. Passing one on may then need a decoder, see DIMSE-NEG-020. | Damsel, decided |
 | DIMSE-NEG-029 | Damsel must refuse transfer syntaxes that only point to the pixels instead of holding them: `….4.94`, `….4.95`, `….4.204`, `….4.205` and `….7.1` to `….7.3`. The place they point to can be gone tomorrow. | Damsel, proposed |
 | DIMSE-NEG-030 | Damsel should refuse Explicit VR Big Endian `….2`, which was retired in 2006. Whoever offers it must offer Implicit VR Little Endian too. | PS3.5 A.3, Damsel, proposed |
 | DIMSE-NEG-031 | Unknown and private SOP classes must be refused, and the log must name them. | Damsel, proposed |
