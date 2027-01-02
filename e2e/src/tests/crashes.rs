@@ -8,12 +8,23 @@ use super::{
 };
 use control::Control;
 use crash::Moment;
+use results::{Outcome, ProblemKind, Round, Stage};
 
 /// Crashes the PACS twice. The first time, the harness stops in the middle of an image, and
 /// the second time it doesn't.
 fn crash(faults: Faults) -> Said {
-    let archive = Archive::start(faults);
-    listen(|say| crash::run(&archive.pacs, &archive.receiver, &archive, 2, say))
+    crash_archive(&Archive::start(faults))
+}
+
+fn crash_archive(archive: &Archive) -> Said {
+    let settings = Settings::Crash {
+        rounds: 2,
+        own_commands: true,
+        listen: Private::new().text("127.0.0.1:0"),
+    };
+    listen(&archive.pacs, settings, |output| {
+        crash::run(&archive.pacs, &archive.receiver, archive, 2, output)
+    })
 }
 
 /// Checks the line that sums up the run.
@@ -32,7 +43,7 @@ fn keeps_everything() {
             interrupt,
             ..NO_FAULTS
         });
-        let said = listen(|say| crash::run(&archive.pacs, &archive.receiver, &archive, 2, say));
+        let said = crash_archive(&archive);
         assert!(said.error.is_none() && said.wrong.is_empty(), "{said:?}");
         let first = "round 1: killed while it waited for the rest of image 10, after 38%. \
                      Confirmed 9 images";
@@ -48,6 +59,28 @@ fn keeps_everything() {
             said.fine[2..],
             ["checking all images again".to_owned(), sum]
         );
+        let check = &said.check;
+        assert_eq!(check.outcome, Outcome::Passed);
+        let numbers = &check.numbers;
+        let images = 3 + 10 + (confirmed + 1) + 3;
+        assert_eq!((numbers.images, numbers.confirmed), (images, images));
+        assert_eq!((numbers.lost, numbers.changed), (Some(0), Some(0)));
+        let [first, second] = &numbers.rounds[..] else {
+            panic!("{numbers:?}")
+        };
+        let expected = Round {
+            round: 1,
+            image: 10,
+            percent: 38,
+            waited: true,
+            // Its network takes some after that.
+            last_percent: first.last_percent,
+            confirmed: 9,
+        };
+        assert_eq!(*first, expected);
+        assert_eq!((second.round, second.image, second.percent), (2, 18, 75));
+        assert!(!second.waited);
+        assert_eq!(second.confirmed, confirmed);
         // Only the second time, a whole image was on its way.
         assert_eq!(archive.kills(), (2, 1));
     }
@@ -88,6 +121,11 @@ fn loses_a_confirmed_image() {
     let what = "left out 8 of the images, which do come when asked for one by one";
     let left_out = said.wrong.iter().find(|what| what.contains("left out"));
     assert!(left_out.unwrap().ends_with(what), "{said:?}");
+    assert_eq!(said.check.numbers.lost, Some(2));
+    let mut problems = said.check.problems.iter();
+    let left_out = problems.find(|it| it.kind == ProblemKind::LeftOut).unwrap();
+    assert_eq!(left_out.images, Some(8));
+    assert_eq!(left_out.stage, Some(Stage::Round(1)));
 }
 
 #[test]
@@ -306,12 +344,28 @@ fn comes_back_late() {
 
 #[test]
 fn does_not_come_back() {
-    let error = crash(Faults {
+    let said = crash(Faults {
         back_after: None,
+        // Before it dies.
+        store: |images, image| {
+            if images.len() == 5 {
+                half_remember(images, image);
+                return Some(0xA700);
+            }
+            keep(images, image);
+            Some(0)
+        },
         ..NO_FAULTS
-    })
-    .error;
+    });
+    let error = &said.error;
     assert!(matches!(error, Some(Error::NotBack { .. })), "{error:?}");
+    let check = &said.check;
+    assert!(matches!(check.outcome, Outcome::CouldNotFinish { .. }));
+    // What was found until then is there.
+    assert_eq!(check.numbers.rounds.len(), 1);
+    assert_eq!((check.numbers.images, check.numbers.confirmed), (13, 11));
+    let kinds = Vec::from_iter(check.problems.iter().map(|it| it.kind));
+    assert_eq!(kinds, [ProblemKind::Refused]);
 }
 
 /// That is no surprise when it dies.
@@ -359,6 +413,9 @@ fn breaks_before_it_is_killed() {
         "{said:?}"
     );
     assert!(said.all.is_empty(), "{said:?}");
+    let check = &said.check;
+    assert!(matches!(check.outcome, Outcome::CouldNotFinish { .. }));
+    assert_eq!((check.numbers.images, check.numbers.confirmed), (10, 9));
 }
 
 #[test]
@@ -388,9 +445,10 @@ fn groups_what_differs_in_numbers() {
     let pacs = pacs(String::new());
     let lines = std::cell::RefCell::new(Vec::new());
     let say = |line| lines.borrow_mut().push(line);
-    let mut output = output::Output::new(&pacs, &say);
-    output.about("2 scanners: ");
-    output.wrong(messages.map(str::to_owned).to_vec());
+    let mut output = Output::new(&pacs, &say);
+    output.stage(Stage::Scanners(2));
+    let problems = messages.map(|message| Problem::NothingConfirmed { message });
+    output.wrong(problems.map(Difference::storing_all).into());
     let error = output.finish().unwrap_err();
     assert!(matches!(error, Error::Differences { count: 6, .. }));
     assert_eq!(

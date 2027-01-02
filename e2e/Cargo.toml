@@ -32,6 +32,10 @@ dicom-encoding = { version = "0.10.1", default-features = false }
 dicom-object = "0.10.1"
 dicom-transfer-syntax-registry = { version = "0.10.1", default-features = false }
 dicom-ul = "0.10.1"
+jiff = { version = "1", default-features = false, features = ["std", "serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = "0.11"
 snafu = "0.9"
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 uuid = { version = "1.30", features = ["v4"] }

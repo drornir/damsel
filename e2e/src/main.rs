@@ -19,26 +19,37 @@ mod known_set;
 mod load;
 mod output;
 mod pacs;
+mod private;
 mod queries;
 mod real_images;
 mod receive;
+mod results;
 mod retrieve;
 mod scan;
+mod setup;
 mod store;
 #[cfg(test)]
 mod tests;
 
-use std::time::Duration;
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use clap::{Parser, Subcommand};
-use snafu::ensure;
+use jiff::Timestamp;
+use uuid::Uuid;
 
-use compare::Difference;
+use compare::{Difference, Problem};
 use control::Commands;
-use error::{DifferencesSnafu, Error};
+use error::Error;
 use known_set::KnownSet;
+use output::Output;
 use pacs::{Pacs, PacsName};
+use private::Private;
 use receive::Receiver;
+use results::{Implementation, Results, Settings};
+use setup::Setup;
 
 /// How long to wait for the PACS at each step: to connect, to take more data, and to
 /// send more data.
@@ -75,6 +86,11 @@ struct Args {
     /// PACSs in e2e/pacs send them to port 11190
     #[arg(long, default_value = "127.0.0.1:11190")]
     listen: String,
+
+    /// File to save the results in as JSON. Replaces what is there [default: a new one in
+    /// e2e/results]
+    #[arg(long, global = true)]
+    results: Option<PathBuf>,
 
     #[command(subcommand)]
     command: Command,
@@ -136,16 +152,119 @@ enum Check {
 
 #[snafu::report]
 fn main() -> Result<(), Error> {
-    let args = Args::parse();
+    execute(Args::parse(), &|line| println!("{line}"))
+}
+
+/// `say` gets every line of the output.
+fn execute(args: Args, say: &dyn Fn(String)) -> Result<(), Error> {
     let mut pacs = Pacs::profile(args.pacs);
-    pacs.addr = args.addr.unwrap_or(pacs.addr);
-    pacs.called_ae = args.called_ae.unwrap_or(pacs.called_ae);
-    pacs.calling_ae = args.calling_ae.unwrap_or(pacs.calling_ae);
+    pacs.addr = args.addr.clone().unwrap_or(pacs.addr);
+    pacs.called_ae = args.called_ae.clone().unwrap_or(pacs.called_ae);
+    pacs.calling_ae = args.calling_ae.clone().unwrap_or(pacs.calling_ae);
 
-    let say = |line| println!("{line}");
+    let private = Private::new();
+    let settings = settings(&args, &private);
+    let (path, shown_path) = match &args.results {
+        Some(path) => (path.clone(), path.clone()),
+        None => default_path(pacs.name, &settings),
+    };
+    let mut results = Results::new(vec![results::Pacs {
+        name: pacs.name,
+        addr: private.text(&pacs.addr),
+        called_ae: private.text(&pacs.called_ae),
+        calling_ae: private.text(&pacs.calling_ae),
+        implementation: None,
+        setup: known_setup(&pacs, &settings),
+        checks: vec![results::Check::unfinished(settings.clone(), &private)],
+    }]);
+    // Before the check, which can take an hour, so that it isn't for nothing if the file
+    // can't be written.
+    results.save(&path)?;
 
+    // If this fails, the check says why.
+    if let Ok(identity) = dimse::identify(&pacs) {
+        let text = |text: Option<String>| text.map(|text| private.text(&text));
+        results.pacs[0].implementation = Some(Implementation {
+            class_uid: text(identity.class_uid),
+            version_name: text(identity.version_name),
+        });
+    }
+    let mut output = Output::new(&pacs, say);
+    let result = perform(&pacs, args, &mut output);
+    results.pacs[0].checks = vec![output.into_check(settings, &result)];
+    let saved = results.save(&path);
+    if saved.is_ok() {
+        eprintln!("saved the results in {}", shown_path.display());
+    }
+    match (result, saved) {
+        (Err(error), Err(not_saved)) => {
+            eprintln!("{}", snafu::Report::from_error(not_saved));
+            Err(error)
+        }
+        (result, saved) => result.and(saved),
+    }
+}
+
+/// How the PACS is set up, or `None` if it isn't where `e2e/pacs` puts it, as it can be
+/// anything then.
+fn known_setup(pacs: &Pacs, settings: &Settings) -> Option<Setup> {
+    let ours = Pacs::profile(pacs.name);
+    let has_own_commands = matches!(
+        settings,
+        Settings::Crash {
+            own_commands: true,
+            ..
+        }
+    );
+    let is_ours = (&pacs.addr, &pacs.called_ae) == (&ours.addr, &ours.called_ae);
+    (is_ours && !has_own_commands).then(|| Setup::of(pacs.name))
+}
+
+fn settings(args: &Args, private: &Private) -> Settings {
+    let real_images = !args.no_real_images;
+    let listen = private.text(&args.listen);
+    match &args.command {
+        Command::KnownSet(Check::Store) => Settings::Store { real_images },
+        Command::KnownSet(Check::Find) => Settings::Find { real_images },
+        Command::KnownSet(Check::Move) => Settings::Move {
+            real_images,
+            listen,
+        },
+        &Command::Crash {
+            rounds, ref kill, ..
+        } => Settings::Crash {
+            rounds,
+            own_commands: kill.is_some(),
+            listen,
+        },
+        Command::Load { scanners, images } => Settings::Load {
+            scanners: scanners.clone(),
+            images_per_scanner: *images,
+            listen,
+        },
+    }
+}
+
+/// A file that isn't there yet, and how to call it in the output, without the directories
+/// of whoever runs this.
+fn default_path(pacs: PacsName, settings: &Settings) -> (PathBuf, PathBuf) {
+    let check = match settings {
+        Settings::Store { .. } => "store",
+        Settings::Find { .. } => "find",
+        Settings::Move { .. } => "move",
+        Settings::Crash { .. } => "crash",
+        Settings::Load { .. } => "load",
+    };
+    let time = Timestamp::now().strftime("%Y%m%dT%H%M%SZ");
+    let random = &Uuid::new_v4().simple().to_string()[..4];
+    let name = format!("results/{time}-{pacs}-{check}-{random}.json");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    (dir.join(&name), Path::new("e2e").join(name))
+}
+
+fn perform(pacs: &Pacs, args: Args, output: &mut Output) -> Result<(), Error> {
     // First in every check, so that nothing is stored if the port is taken.
-    let listen = || Receiver::listen(&pacs, &args.listen);
+    let listen = || Receiver::listen(pacs, &args.listen);
     match args.command {
         Command::KnownSet(check) => {
             let receiver = match check {
@@ -156,7 +275,7 @@ fn main() -> Result<(), Error> {
             if !args.no_real_images {
                 set.add_real(real_images::load()?);
             }
-            run(&pacs, check, receiver.as_ref(), set, say)
+            run(pacs, check, receiver.as_ref(), set, output)
         }
         Command::Crash {
             rounds,
@@ -164,58 +283,59 @@ fn main() -> Result<(), Error> {
             start,
         } => {
             let commands = match (kill, start) {
-                (Some(kill), Some(start)) => Commands { kill, start },
+                (Some(kill), Some(start)) => {
+                    output.private.add_command(&kill);
+                    output.private.add_command(&start);
+                    Commands { kill, start }
+                }
                 _ => Commands::compose(pacs.name),
             };
-            crash::run(&pacs, &listen()?, &commands, rounds.into(), say)
+            crash::run(pacs, &listen()?, &commands, rounds.into(), output)
         }
         Command::Load { scanners, images } => {
             let numbers: Vec<_> = scanners.into_iter().map(usize::from).collect();
-            load::run(&pacs, &listen()?, &numbers, images.into(), say)
+            load::run(pacs, &listen()?, &numbers, images.into(), output)
         }
     }
 }
 
-/// Stores the set, and checks what the PACS makes of it. `say` gets every line of the
-/// output.
+/// Stores the set, and checks what the PACS makes of it.
 fn run(
     pacs: &Pacs,
     check: Check,
     receiver: Option<&Receiver>,
     mut set: KnownSet,
-    say: impl Fn(String),
+    output: &mut Output,
 ) -> Result<(), Error> {
-    let say = |what: String| say(format!("{}: {what}", pacs.name));
-    let mut count = 0_usize;
-    let mut wrong = |what: String| {
-        say(what);
-        count += 1;
-    };
-
+    for image in &set.images {
+        output.private.add_patient(&image.dataset);
+    }
     let stored = store::store(pacs, &mut set.images);
+    let replies = set.images.iter().filter_map(|image| image.reply);
+    output.sent(set.images.len(), replies);
     for image in &set.images {
         match image.reply {
-            Some(status) if store::is_warning(status) => {
-                say(format!("stored {image} with warning 0x{status:04X}"));
-            }
+            Some(status) if store::is_warning(status) => output.warned(image, status),
             Some(status) if status != 0 => {
-                wrong(format!("refused {image} with status 0x{status:04X}"));
+                output.wrong(vec![Difference::refused(image, status, false)]);
             }
             _ => {}
         }
     }
     for (what, count) in store::turned_down(&set.images) {
-        say(format!("does not accept {what}: {count} not sent"));
+        output.not_accepted(&what, count);
     }
     let confirmed = || set.images.iter().filter(|image| image.is_confirmed());
-    say(format!(
+    output.say(&format!(
         "confirmed {} of {} images",
         confirmed().count(),
         set.images.len()
     ));
     stored?;
     if confirmed().next().is_none() {
-        wrong("stored nothing, so there is nothing to check".to_owned());
+        let message = "stored nothing, so there is nothing to check";
+        let problem = Problem::NothingConfirmed { message };
+        output.wrong(vec![Difference::storing_all(problem)]);
     }
 
     let queries = match check {
@@ -223,25 +343,19 @@ fn run(
         Check::Find => queries::all(&set),
         Check::Move => queries::moves(confirmed()),
     };
-    let mut report = |difference: Difference| wrong(difference.to_string());
+    let mut report = |finding| output.found(finding);
     match receiver {
         Some(receiver) => {
-            let decompressed = retrieve::check(pacs, receiver, &queries, confirmed(), &mut report)?;
+            retrieve::check(pacs, receiver, &queries, confirmed(), &mut report)?;
+            let decompressed = output.decompressed();
             if decompressed > 0 {
-                say(format!(
+                output.say(&format!(
                     "decompressed {decompressed} images, so their pixels were not compared"
                 ));
             }
         }
         None => compare::check(pacs, &queries, confirmed(), &mut report)?,
     }
-    say(format!("answered {} queries", queries.len()));
-    ensure!(
-        count == 0,
-        DifferencesSnafu {
-            pacs: pacs.name,
-            count
-        }
-    );
-    Ok(())
+    output.say(&format!("answered {} queries", queries.len()));
+    output.finish()
 }

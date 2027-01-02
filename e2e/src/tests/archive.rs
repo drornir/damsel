@@ -296,13 +296,22 @@ pub struct Said {
     pub wrong: Vec<String>,
     /// If it ended in another way than with the number of things that are wrong.
     pub error: Option<Error>,
+    /// The results, as a view gets them.
+    pub check: results::Check,
 }
 
 /// Runs a check, and sorts what it says. It has to fail exactly when something is wrong,
 /// and no line may have the name or the ID of a patient.
-pub fn listen(check: impl FnOnce(&dyn Fn(String)) -> Result<(), Error>) -> Said {
+pub fn listen(
+    pacs: &Pacs,
+    settings: Settings,
+    check: impl FnOnce(&mut Output) -> Result<(), Error>,
+) -> Said {
     let lines = RefCell::new(Vec::new());
-    let result = check(&|line| lines.borrow_mut().push(line));
+    let say = |line| lines.borrow_mut().push(line);
+    let mut output = Output::new(pacs, &say);
+    let result = check(&mut output);
+    let check = saved::save_check(output, settings, &result);
     let (mut fine, mut wrong, mut count) = (Vec::new(), Vec::new(), 0);
     let mut all = lines.into_inner();
     for line in &mut all {
@@ -341,11 +350,21 @@ pub fn listen(check: impl FnOnce(&dyn Fn(String)) -> Result<(), Error>) -> Said 
             None
         }
     };
+    assert_eq!(check.problems.len(), count, "{wrong:?}");
+    for problem in &check.problems {
+        let message = problem.message.to_string();
+        assert!(!message.contains("FAKE-") && !message.contains("FAKE^"));
+    }
+    for line in &wrong {
+        let is_it = |it: &results::Problem| line.trim_end().ends_with(&it.message.to_string());
+        assert!(check.problems.iter().any(is_it), "{line}");
+    }
     Said {
         all,
         fine,
         wrong,
         error,
+        check,
     }
 }
 

@@ -1,29 +1,88 @@
 //! Compares what the PACS answered with what was sent.
 
-use std::fmt;
+use std::{fmt, slice};
 
 use dicom_core::Tag;
 use dicom_dictionary_std::tags;
 use dicom_object::InMemDicomObject;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     charset::text,
     error::Error,
-    find::{Level, Object, Query, attribute_name, find, is_private, matches, objects},
+    find::{
+        Answers, Level, Name, Object, Query, attribute_name, find, is_private, matches, objects,
+    },
     known_set::Image,
-    pacs::Pacs,
+    pacs::{Accepted, AcceptedKind, Pacs},
 };
+
+/// What a query brings to light.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "errors are large, but findings don't pile up"
+)]
+pub enum Finding {
+    /// We are about to ask the PACS.
+    Asked,
+    /// The PACS answered to the end.
+    Answered,
+    Wrong(Difference),
+    Accepted(Accepted),
+    /// This image came back without its compression. The PACS is free to do that. Of the
+    /// pixels, only the size is checked.
+    Decompressed(Name),
+}
 
 /// Something that the PACS got wrong.
 #[derive(Debug)]
 pub struct Difference {
-    /// What it was asked for, such as "finding study 2.25.1".
-    pub doing: String,
+    pub doing: Doing,
     pub problem: Problem,
+}
+
+/// What we were doing, such as "finding study 2.25.1".
+#[derive(Debug, Clone)]
+pub struct Doing {
+    pub action: Action,
+    pub what: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    Storing,
+    Finding,
+    Moving,
+}
+
+impl fmt::Display for Doing {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let action = match self.action {
+            Action::Storing => "storing",
+            Action::Finding => "finding",
+            Action::Moving => "moving",
+        };
+        write!(f, "{action} {}", self.what)
+    }
 }
 
 #[derive(Debug)]
 pub enum Problem {
+    Refused {
+        image: Name,
+        status: u16,
+        /// Whether we sent it a second time, as the PACS crashed the first time.
+        is_again: bool,
+    },
+    /// The PACS confirmed none of the images.
+    NothingConfirmed {
+        message: &'static str,
+    },
+    /// Sending images ended early.
+    BrokeOff {
+        error: Error,
+    },
     /// The query failed, so there is nothing to compare.
     Failed {
         error: Error,
@@ -34,31 +93,31 @@ pub enum Problem {
         status: u16,
     },
     Missing {
-        object: String,
+        object: Name,
     },
     Extra {
-        object: String,
+        object: Name,
     },
     Repeated {
-        object: String,
+        object: Name,
     },
     /// An image came back in a form that can't be read.
     Unreadable {
-        object: String,
+        object: Name,
         error: Error,
     },
     Value {
-        object: String,
+        object: Name,
         tag: Tag,
         /// `None` if the answer doesn't have the attribute at all.
         got: Option<String>,
         expected: String,
     },
-    /// Any other problem with an attribute, such as "was added".
+    /// Any other problem with an attribute.
     Attribute {
-        object: String,
+        object: Name,
         tag: Tag,
-        wrong: String,
+        wrong: Wrong,
     },
     /// The PACS says that it sent other numbers of images than what arrived.
     Counts {
@@ -77,6 +136,40 @@ pub enum Problem {
     },
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Wrong {
+    Missing,
+    Added,
+    Different,
+    Bytes {
+        /// The first wrong one, from 1.
+        from: usize,
+        expected_length: usize,
+        length: usize,
+    },
+}
+
+impl fmt::Display for Wrong {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Self::Missing => write!(f, "is missing"),
+            Self::Added => write!(f, "was added"),
+            Self::Different => write!(f, "is different"),
+            Self::Bytes {
+                from,
+                expected_length,
+                length,
+            } => {
+                write!(f, "is wrong from byte {from} on")?;
+                if length != expected_length {
+                    write!(f, ", and has {length} bytes instead of {expected_length}")?;
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
 /// The numbers of images in a reply to C-MOVE.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Counts {
@@ -86,14 +179,82 @@ pub struct Counts {
     pub warning: u16,
 }
 
+impl fmt::Display for Counts {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(
+            f,
+            "{} completed, {} failed, {} with a warning and {} remaining",
+            self.completed, self.failed, self.warning, self.remaining
+        )
+    }
+}
+
+impl Difference {
+    pub fn refused(image: &Image, status: u16, is_again: bool) -> Self {
+        Self::storing(
+            image.to_string(),
+            Problem::Refused {
+                image: image.name(),
+                status,
+                is_again,
+            },
+        )
+    }
+
+    /// Something that is wrong with all of the images.
+    pub fn storing_all(problem: Problem) -> Self {
+        Self::storing("images".to_owned(), problem)
+    }
+
+    fn storing(what: String, problem: Problem) -> Self {
+        let action = Action::Storing;
+        Self {
+            doing: Doing { action, what },
+            problem,
+        }
+    }
+}
+
 impl fmt::Display for Difference {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{}: ", self.doing)?;
+        // These say by themselves what we were doing.
         match &self.problem {
-            Problem::Failed { error } => write!(f, "{}", snafu::Report::from_error(error)),
+            Problem::Refused { .. }
+            | Problem::NothingConfirmed { .. }
+            | Problem::BrokeOff { .. } => {}
+            _ => write!(f, "{}: ", self.doing)?,
+        }
+        match &self.problem {
+            Problem::Refused {
+                image,
+                status,
+                is_again,
+            } => {
+                let again = if *is_again {
+                    " when it was sent again"
+                } else {
+                    ""
+                };
+                write!(f, "refused {image} with status 0x{status:04X}{again}")
+            }
+            Problem::NothingConfirmed { message } => f.write_str(message),
+            Problem::BrokeOff { error } | Problem::Failed { error } => {
+                write!(f, "{}", snafu::Report::from_error(error))
+            }
             Problem::Status { status } => write!(f, "failed with status 0x{status:04X}"),
             Problem::Missing { object } => write!(f, "{object} is missing"),
-            Problem::Extra { object } => write!(f, "{object} should not be there"),
+            Problem::Extra { object } => match &object.uid {
+                // It comes from the PACS, so it can be anything.
+                Some(uid) => {
+                    let uid = Some(format!("{uid:?}"));
+                    let object = Name {
+                        uid,
+                        ..object.clone()
+                    };
+                    write!(f, "{object} should not be there")
+                }
+                None => write!(f, "{object} should not be there"),
+            },
             Problem::Repeated { object } => write!(f, "{object} came more than once"),
             Problem::Value {
                 object,
@@ -118,13 +279,8 @@ impl fmt::Display for Difference {
                 arrived,
             } => write!(
                 f,
-                "{arrived} images arrived, but {} reply counts {} completed, {} failed, \
-                 {} with a warning and {} remaining",
+                "{arrived} images arrived, but {} reply counts {counts}",
                 if *is_final { "the final" } else { "a pending" },
-                counts.completed,
-                counts.failed,
-                counts.warning,
-                counts.remaining
             ),
             Problem::Unreadable { object, error } => write!(
                 f,
@@ -167,46 +323,92 @@ fn describe(expected: &str, got: &str, f: &mut fmt::Formatter) -> fmt::Result {
     Ok(())
 }
 
-/// Runs the queries, and passes on every difference between the answers and the images
-/// that the PACS should have.
+/// Runs the queries, and reports every difference between the answers and the images that
+/// the PACS should have.
 pub fn check<'a>(
     pacs: &Pacs,
     queries: &[Query],
     images: impl Iterator<Item = &'a Image> + Clone,
-    report: &mut impl FnMut(Difference),
+    report: &mut impl FnMut(Finding),
 ) -> Result<(), Error> {
     for query in queries {
-        let mut report = |problem| {
-            report(Difference {
-                doing: format!("finding {}", query.name),
-                problem,
-            });
+        let doing = Doing {
+            action: Action::Finding,
+            what: query.name.clone(),
         };
+        let wrong = |problem| {
+            let doing = doing.clone();
+            Finding::Wrong(Difference { doing, problem })
+        };
+        report(Finding::Asked);
         let answers = match find(pacs, query) {
             Ok(answers) => answers,
             // It's gone, so the other queries would fail in the same way.
             Err(error @ (Error::Connect { .. } | Error::Timeout { .. })) => return Err(error),
             Err(error) => {
-                report(Problem::Failed { error });
+                report(wrong(Problem::Failed { error }));
                 continue;
             }
         };
+        report(Finding::Answered);
         if answers.status != 0 {
-            report(Problem::Status {
+            report(wrong(Problem::Status {
                 status: answers.status,
-            });
+            }));
         }
-        let mut keys = query.keys.clone();
-        keys.retain(|(tag, _)| !pacs.unsupported_keys.contains(&(query.level, *tag)));
-        let expected = objects(query.level, images.clone())
+        let (ignored, keys): (Vec<_>, Vec<_>) = query
+            .keys
+            .iter()
+            .cloned()
+            .partition(|(tag, _)| pacs.unsupported_keys.contains(&(query.level, *tag)));
+        let mut expected = objects(query.level, images.clone());
+        accepted_matches(pacs, &keys, &ignored, &expected, &answers)
             .into_iter()
-            .filter(|object| matches(&keys, object, pacs.unknown_matches))
-            .collect();
-        compare(pacs, query.level, expected, &answers.answers)
+            .for_each(|accepted| report(Finding::Accepted(accepted)));
+        expected.retain(|object| matches(&keys, object, pacs.unknown_matches));
+        compare(pacs, query.level, expected, &answers.answers, report)
             .into_iter()
-            .for_each(&mut report);
+            .for_each(|problem| report(wrong(problem)));
     }
     Ok(())
+}
+
+/// The accepted differences between the objects that the PACS found and those that it
+/// should have found.
+fn accepted_matches(
+    pacs: &Pacs,
+    keys: &[(Tag, String)],
+    ignored: &[(Tag, String)],
+    objects: &[Object],
+    answers: &Answers,
+) -> Vec<Accepted> {
+    let mut accepted = Vec::new();
+    for object in objects {
+        let level = object.name.level;
+        let id = Some(&object.attributes[&level.unique_key()]);
+        let mut found = answers.answers.iter();
+        let is_found = found.any(|answer| text(answer, level.unique_key()).as_ref() == id);
+        let mut accept = |kind, tag| {
+            accepted.push(Accepted {
+                kind,
+                level: Some(level),
+                tag: Some(tag),
+            });
+        };
+        if is_found {
+            for key in ignored {
+                if !matches(slice::from_ref(key), object, true) {
+                    accept(AcceptedKind::UnsupportedKey, key.0);
+                }
+            }
+        } else if answers.status == 0 && !pacs.unknown_matches && matches(keys, object, true) {
+            let unknown = |(tag, _): &&(Tag, String)| object.attributes[tag].is_empty();
+            for (tag, _) in keys.iter().filter(unknown) {
+                accept(AcceptedKind::UnknownLeftOut, *tag);
+            }
+        }
+    }
+    accepted
 }
 
 pub fn compare(
@@ -214,6 +416,7 @@ pub fn compare(
     level: Level,
     mut expected: Vec<Object>,
     answers: &[InMemDicomObject],
+    report: &mut impl FnMut(Finding),
 ) -> Vec<Problem> {
     let mut problems = Vec::new();
     let mut found: Vec<Object> = Vec::new();
@@ -222,7 +425,7 @@ pub fn compare(
         let is_it = |object: &Object| object.attributes[&level.unique_key()] == id;
         if let Some(index) = expected.iter().position(is_it) {
             let object = expected.remove(index);
-            problems.extend(wrong_values(pacs, &object, answer));
+            problems.extend(wrong_values(pacs, &object, answer, report));
             found.push(object);
         } else if let Some(object) = found.iter().find(|object| is_it(object)) {
             problems.push(Problem::Repeated {
@@ -230,11 +433,10 @@ pub fn compare(
             });
         } else {
             problems.push(Problem::Extra {
-                object: match level {
-                    Level::Patient => "a patient that wasn't asked for".to_owned(),
-                    Level::Study => format!("study {id:?}"),
-                    Level::Series => format!("series {id:?}"),
-                    Level::Image => format!("image {id:?}"),
+                object: Name {
+                    level,
+                    uid: (level != Level::Patient).then_some(id),
+                    kind: None,
                 },
             });
         }
@@ -245,7 +447,13 @@ pub fn compare(
     problems
 }
 
-fn wrong_values(pacs: &Pacs, object: &Object, answer: &InMemDicomObject) -> Vec<Problem> {
+fn wrong_values(
+    pacs: &Pacs,
+    object: &Object,
+    answer: &InMemDicomObject,
+    report: &mut impl FnMut(Finding),
+) -> Vec<Problem> {
+    let level = object.name.level;
     object
         .attributes
         .iter()
@@ -259,8 +467,15 @@ fn wrong_values(pacs: &Pacs, object: &Object, answer: &InMemDicomObject) -> Vec<
                 modalities.sort_unstable();
                 *got = modalities.join("\\");
             }
-            let is_accepted = got.is_none() && pacs.unsupported_keys.contains(&(object.level, tag));
-            (got.as_ref() != Some(expected) && !is_accepted).then(|| Problem::Value {
+            if got.is_none() && pacs.unsupported_keys.contains(&(level, tag)) {
+                report(Finding::Accepted(Accepted {
+                    kind: AcceptedKind::UnsupportedKey,
+                    level: Some(level),
+                    tag: Some(tag),
+                }));
+                return None;
+            }
+            (got.as_ref() != Some(expected)).then(|| Problem::Value {
                 object: object.name.clone(),
                 tag,
                 got,

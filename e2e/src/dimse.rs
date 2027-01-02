@@ -15,7 +15,7 @@ use dicom_object::InMemDicomObject;
 use dicom_ul::{
     ClientAssociation, ClientAssociationOptions, Pdu,
     association::{self, SyncAssociation},
-    pdu::{PDataValue, PDataValueType},
+    pdu::{PDataValue, PDataValueType, UserVariableItem},
 };
 use snafu::{OptionExt, ResultExt, ensure};
 
@@ -120,6 +120,31 @@ pub fn associate_for<T>(
             Err(error)
         }
     }
+}
+
+/// What the PACS says about its own software.
+#[derive(Debug, Default)]
+pub struct Identity {
+    pub class_uid: Option<String>,
+    pub version_name: Option<String>,
+}
+
+/// Asks for an association and nothing more, which every PACS must allow.
+pub fn identify(pacs: &Pacs) -> Result<Identity, Error> {
+    associate(pacs, uids::VERIFICATION, |association| {
+        let mut identity = Identity::default();
+        let value = |value: &str| Some(value.trim_end_matches([' ', '\0']).to_owned());
+        for item in association.channel.association.user_variables() {
+            match item {
+                UserVariableItem::ImplementationClassUID(uid) => identity.class_uid = value(uid),
+                UserVariableItem::ImplementationVersionName(name) => {
+                    identity.version_name = value(name);
+                }
+                _ => {}
+            }
+        }
+        Ok(identity)
+    })
 }
 
 impl Association<'_> {

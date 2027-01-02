@@ -1,12 +1,16 @@
 //! Asks the PACS what it has with C-FIND, and works out what it should answer.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+};
 
 use dicom_core::{
     DataDictionary, DataElement, PrimitiveValue, Tag, VR, dictionary::DataDictionaryEntry,
 };
 use dicom_dictionary_std::{StandardDataDictionary, tags, uids};
 use dicom_object::InMemDicomObject;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     charset::{IMPLICIT_VR_LITTLE_ENDIAN, text},
@@ -16,7 +20,8 @@ use crate::{
     pacs::Pacs,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Level {
     Patient,
     Study,
@@ -183,10 +188,35 @@ pub fn find(pacs: &Pacs, query: &Query) -> Result<Answers, Error> {
 /// A patient, study, series or image, with what the PACS should say about it.
 #[derive(Debug, Clone)]
 pub struct Object {
-    pub level: Level,
-    /// Identifies it by UID, such as "study 2.25.1", and says which real image it is.
-    pub name: String,
+    pub name: Name,
     pub attributes: BTreeMap<Tag, String>,
+}
+
+/// Identifies a patient, study, series or image without saying who the patient is, such as
+/// "study 2.25.1".
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Name {
+    pub level: Level,
+    /// For a patient, that of one of their studies. `None` if we don't know the patient.
+    pub uid: Option<String>,
+    /// Which real image it is or belongs to, if any.
+    pub kind: Option<&'static str>,
+}
+
+impl fmt::Display for Name {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let what = match self.level {
+            Level::Patient => "the patient of study",
+            Level::Study => "study",
+            Level::Series => "series",
+            Level::Image => "image",
+        };
+        match &self.uid {
+            Some(uid) => write!(f, "{what} {uid}")?,
+            None => write!(f, "a patient that wasn't asked for")?,
+        }
+        self.kind.map_or(Ok(()), |kind| write!(f, " ({kind})"))
+    }
 }
 
 /// The objects of a level that the images belong to.
@@ -213,18 +243,14 @@ pub fn objects<'a>(level: Level, images: impl IntoIterator<Item = &'a Image>) ->
                 // The same in all of them.
                 tag => value(images[0], tag),
             };
-            let kind = images[0].kind.map(|kind| format!(" ({kind})"));
-            let kind = kind.unwrap_or_default();
             Object {
-                level,
-                name: match level {
-                    Level::Patient => {
-                        let study = value(images[0], tags::STUDY_INSTANCE_UID);
-                        format!("the patient of study {study}{kind}")
-                    }
-                    Level::Study => format!("study {unique_key}{kind}"),
-                    Level::Series => format!("series {unique_key}{kind}"),
-                    Level::Image => images[0].to_string(),
+                name: Name {
+                    level,
+                    uid: Some(match level {
+                        Level::Patient => value(images[0], tags::STUDY_INSTANCE_UID),
+                        Level::Study | Level::Series | Level::Image => unique_key,
+                    }),
+                    kind: images[0].kind,
                 },
                 attributes: level
                     .attributes()
@@ -291,5 +317,6 @@ pub fn attribute_name(tag: Tag) -> String {
 /// Whether an attribute is about the patient, or names any other person. Such values
 /// never go in the output. An attribute that isn't in the standard could be about anything.
 pub fn is_private(tag: Tag) -> bool {
-    tag.group() == 0x0010 || matches!(vr(tag), VR::PN | VR::UN)
+    // The second one is for clinical trials, where patients have another ID.
+    matches!(tag.group(), 0x0010 | 0x0012) || matches!(vr(tag), VR::PN | VR::UN)
 }

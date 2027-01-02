@@ -11,6 +11,7 @@ use dicom_dictionary_std::uids;
 use snafu::ResultExt;
 
 use crate::{
+    compare::{Difference, Problem},
     control::Control,
     dimse::associate,
     error::{Error, NotBackSnafu, StillRunningSnafu},
@@ -18,7 +19,8 @@ use crate::{
     output::Output,
     pacs::Pacs,
     receive::Receiver,
-    scan::{self, Found, Scan},
+    results::{Round, Stage},
+    scan::{self, Scan},
     store::store_one,
 };
 
@@ -53,14 +55,6 @@ impl Moment {
     }
 }
 
-/// What was sent until the PACS died.
-struct Interrupted {
-    scan: Scan,
-    /// How much of the last image was sent. The PACS may have read less of it.
-    percent: usize,
-    refused: Vec<String>,
-}
-
 /// Every round kills the PACS at another moment, starts it again, and checks the images of
 /// that round. Then it sends the image that was cut off again, as a scanner does, because
 /// what is left of the first attempt may be in the way. At the end, all images are checked
@@ -70,23 +64,39 @@ pub fn run(
     receiver: &Receiver,
     control: &impl Control,
     rounds: usize,
-    say: impl Fn(String),
+    output: &mut Output,
 ) -> Result<(), Error> {
-    let mut output = Output::new(pacs, &say);
-    let Some(rehearsal) = scan::rehearse(pacs, receiver, &mut output)? else {
+    let Some(rehearsal) = scan::rehearse(pacs, receiver, output)? else {
         return output.finish();
     };
-    let mut total = Found::default();
     let mut scans = vec![rehearsal];
     for round in 1..=rounds {
+        output.stage(Stage::Round(round));
         let moment = Moment::of(round);
-        let Interrupted {
-            scan,
-            percent,
-            refused: mut wrong,
-        } = send_until_killed(pacs, control, &moment)?;
-        control.start()?;
-        wait_until_back(pacs)?;
+        let mut scan = Scan::new();
+        let mut wrong = Vec::new();
+        let sent = send_until_killed(pacs, control, &moment, &mut scan, &mut wrong);
+        output.sent_scan(&scan);
+        let restarted = sent.and_then(|last_percent| {
+            output.numbers.rounds.push(Round {
+                round,
+                image: moment.image,
+                percent: moment.percent,
+                waited: moment.holds,
+                last_percent,
+                confirmed: scan.confirmed(),
+            });
+            control.start()?;
+            wait_until_back(pacs)?;
+            Ok(last_percent)
+        });
+        let percent = match restarted {
+            Ok(percent) => percent,
+            Err(error) => {
+                output.wrong(wrong);
+                return Err(error);
+            }
+        };
         // The errors of connections that died with the PACS.
         receiver.take();
 
@@ -107,30 +117,30 @@ pub fn run(
             ),
         });
         if confirmed == 0 {
-            wrong.push("confirmed nothing before it was killed".to_owned());
+            let message = "confirmed nothing before it was killed";
+            wrong.push(Difference::storing_all(Problem::NothingConfirmed {
+                message,
+            }));
         }
         scans.push(scan);
-        let found = scan::check(pacs, receiver, &mut scans[round..], wrong, &mut output)?;
-        total.add_problems(found);
+        scan::check(pacs, receiver, &mut scans[round..], wrong, output)?;
 
-        let wrong = send_again(pacs, &mut scans[round])?;
-        let found = scan::check(pacs, receiver, &mut scans[round..], wrong, &mut output)?;
-        total.add_problems(found);
+        let wrong = send_again(pacs, &mut scans[round], output)?;
+        scan::check(pacs, receiver, &mut scans[round..], wrong, output)?;
     }
 
     // Every restart but the last is followed by a round, which shows that the PACS still
     // takes new images.
-    scans.push(scan::send_few(pacs, &mut output)?);
+    output.stage(Stage::Recheck);
+    scans.push(scan::send_few(pacs, output)?);
     output.say("checking all images again");
-    let found = scan::check(pacs, receiver, &mut scans, Vec::new(), &mut output)?;
-    total.add_problems(found);
-    total.confirmed = scans.iter().map(Scan::confirmed).sum();
-    output.say(&format!("{rounds} crashes: {total}"));
+    scan::check(pacs, receiver, &mut scans, Vec::new(), output)?;
+    output.say(&format!("{rounds} crashes: {}", output.total));
     output.finish()
 }
 
 /// Sends the image that the PACS never replied to again. Returns what is wrong.
-fn send_again(pacs: &Pacs, scan: &mut Scan) -> Result<Vec<String>, Error> {
+fn send_again(pacs: &Pacs, scan: &mut Scan, output: &mut Output) -> Result<Vec<Difference>, Error> {
     let Some(image) = scan.unconfirmed() else {
         return Ok(Vec::new());
     };
@@ -138,24 +148,23 @@ fn send_again(pacs: &Pacs, scan: &mut Scan) -> Result<Vec<String>, Error> {
         store_one(association, &image, &mut |_| {})
     })?;
     scan.replied(status);
+    output.sent(0, [status]);
     Ok(match is_confirmed(status) {
         true => Vec::new(),
-        false => vec![format!(
-            "{} when it was sent again",
-            scan::refused(&image, status)
-        )],
+        false => vec![Difference::refused(&image, status, true)],
     })
 }
 
-/// Sends images without a pause until the connection breaks.
+/// Sends images without a pause until the connection breaks. Returns how much of the last
+/// image was sent. The PACS may have read less of it.
 fn send_until_killed(
     pacs: &Pacs,
     control: &impl Control,
     moment: &Moment,
-) -> Result<Interrupted, Error> {
-    let mut scan = Scan::new();
+    scan: &mut Scan,
+    wrong: &mut Vec<Difference>,
+) -> Result<usize, Error> {
     let mut percent = 0;
-    let mut refused = Vec::new();
     let (sent, killed) = thread::scope(|scope| {
         let mut killing = None;
         let sent = associate(pacs, SOP_CLASS, |association| {
@@ -175,7 +184,7 @@ fn send_until_killed(
                 })?;
                 scan.replied(status);
                 if !is_confirmed(status) {
-                    refused.push(scan::refused(&image, status));
+                    wrong.push(Difference::refused(&image, status, false));
                 }
                 if killing.as_ref().is_some_and(|kill| kill.is_finished())
                     && dead_since.get_or_insert_with(Instant::now).elapsed() >= GRACE
@@ -189,11 +198,7 @@ fn send_until_killed(
         (sent, killed)
     });
     match (sent, killed) {
-        (Err(_), Some(Ok(()))) => Ok(Interrupted {
-            scan,
-            percent,
-            refused,
-        }),
+        (Err(_), Some(Ok(()))) => Ok(percent),
         (_, Some(Err(error))) | (Err(error), None) => Err(error),
         (Ok(()), _) => StillRunningSnafu {
             called_ae: &pacs.called_ae,

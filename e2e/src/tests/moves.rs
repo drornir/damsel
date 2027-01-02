@@ -1,6 +1,7 @@
 //! Fake PACSs that send images back with C-MOVE.
 
 use std::{
+    cell::RefCell,
     net::SocketAddr,
     time::{Duration, Instant},
 };
@@ -18,6 +19,8 @@ struct Fake {
     set: KnownSet,
     receiver: Receiver,
     pacs: Pacs,
+    /// What came up in the last check.
+    accepted: RefCell<Vec<pacs::Accepted>>,
 }
 
 /// `answer` gets the images that were asked for and a way to send images to the
@@ -69,6 +72,7 @@ fn fake(
         set,
         receiver,
         pacs,
+        accepted: RefCell::default(),
     }
 }
 
@@ -94,14 +98,29 @@ fn tampering(tamper: impl Fn(&mut Vec<Image>) + Send + 'static) -> Fake {
 impl Fake {
     fn check(&self, queries: &[Query]) -> (Vec<String>, Result<usize, Error>) {
         let mut said = Vec::new();
+        let mut decompressed = 0;
+        let mut accepted = self.accepted.borrow_mut();
+        accepted.clear();
         let result = retrieve::check(
             &self.pacs,
             &self.receiver,
             queries,
             self.set.images.iter(),
-            &mut |difference| said.push(difference.to_string()),
+            &mut |finding| match finding {
+                Finding::Wrong(difference) => said.push(difference.to_string()),
+                Finding::Decompressed(_) => decompressed += 1,
+                Finding::Accepted(it) => accepted.push(it),
+                Finding::Asked | Finding::Answered => {}
+            },
         );
-        (said, result)
+        (said, result.map(|()| decompressed))
+    }
+
+    /// The kinds of accepted differences that came up in the last check, and with which
+    /// attributes.
+    fn accepted(&self) -> Vec<(AcceptedKind, Option<Tag>)> {
+        let accepted = self.accepted.borrow();
+        accepted.iter().map(|it| (it.kind, it.tag)).collect()
     }
 
     /// Moves the series of the first three images, and returns what the harness says
@@ -229,21 +248,38 @@ fn changed_attributes() {
         assert_eq!(said, [format!("image {}: {what}", fake.uid(2))]);
 
         // Only the added one can be accepted.
+        let added = (
+            AcceptedKind::AddedAttribute,
+            Some(tags::ISSUER_OF_PATIENT_ID),
+        );
+        assert!(fake.accepted().is_empty());
         fake.pacs.added_attributes = &[tags::ISSUER_OF_PATIENT_ID];
         let (said, _) = fake.move_series();
-        assert_eq!(said.is_empty(), what.ends_with("was added"), "{said:?}");
+        let is_added = what.ends_with("was added");
+        assert_eq!(said.is_empty(), is_added, "{said:?}");
+        assert_eq!(fake.accepted(), Vec::from_iter(is_added.then_some(added)));
     }
 }
 
 /// A PACS may change an attribute if that is accepted, and it says what was there.
 #[test]
 fn recorded_change() {
-    for (original, accepted, differences) in [
-        (Some("093000"), &[tags::STUDY_TIME][..], 0),
-        (Some("093000"), &[tags::STUDY_DATE], 1),
-        (Some("093000"), &[], 2),
-        (Some("093001"), &[tags::STUDY_TIME], 1),
-        (None, &[tags::STUDY_TIME], 1),
+    let changed = (AcceptedKind::ChangedAttribute, Some(tags::STUDY_TIME));
+    let originals = (
+        AcceptedKind::OriginalsAdded,
+        Some(tags::ORIGINAL_ATTRIBUTES_SEQUENCE),
+    );
+    for (original, accepted, differences, came_up) in [
+        (
+            Some("093000"),
+            &[tags::STUDY_TIME][..],
+            0,
+            vec![changed, originals],
+        ),
+        (Some("093000"), &[tags::STUDY_DATE], 1, vec![originals]),
+        (Some("093000"), &[], 2, vec![]),
+        (Some("093001"), &[tags::STUDY_TIME], 1, vec![originals]),
+        (None, &[tags::STUDY_TIME], 1, vec![]),
     ] {
         let mut fake = tampering(move |images| {
             let image = &mut images[2].dataset;
@@ -264,6 +300,7 @@ fn recorded_change() {
         fake.pacs.changed_attributes = accepted;
         let (said, _) = fake.move_series();
         assert_eq!(said.len(), differences, "{said:?}");
+        assert_eq!(fake.accepted(), came_up);
     }
 }
 
@@ -328,10 +365,8 @@ fn changed_sequences() {
             DataSetSequence::from(vec![item]),
         )])
     };
-    let wrong = |got| {
-        let problems = retrieve::wrong_attributes("it", &sequence("1.2"), &got, &[]);
-        problems.len()
-    };
+    let name = KnownSet::new().images[0].name();
+    let wrong = |got| retrieve::wrong_attributes(&name, &sequence("1.2"), &got).len();
     assert_eq!(wrong(sequence("1.2")), 0);
     assert_eq!(wrong(sequence("1.3")), 1);
 }
@@ -399,6 +434,8 @@ fn accepted_miscount() {
         fake.pacs.miscounts_pending = true;
         let (said, _) = fake.move_series();
         assert_eq!(said.len(), differences, "{said:?}");
+        let miscounted = (differences == 0).then_some((AcceptedKind::MiscountedPending, None));
+        assert_eq!(fake.accepted(), Vec::from_iter(miscounted));
     }
 }
 

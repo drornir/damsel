@@ -181,6 +181,22 @@ pub enum Error {
         source: Box<Error>,
     },
 
+    #[snafu(display("could not save the results in {}", path.display()))]
+    SaveResults { path: PathBuf, source: io::Error },
+
+    #[snafu(display("could not read the results in {}", path.display()))]
+    ReadResults { path: PathBuf, source: io::Error },
+
+    #[snafu(display(
+        "the results in {} have format {format}, and this harness only knows format {known}",
+        path.display()
+    ))]
+    UnknownFormat {
+        path: PathBuf,
+        format: u32,
+        known: u32,
+    },
+
     #[snafu(display("{pacs} got {count} things wrong"))]
     Differences { pacs: PacsName, count: usize },
 }
