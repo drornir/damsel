@@ -18,6 +18,11 @@ under `exceptions`, such as CC0, which grants no patent rights.
 - Don't read GPL source while writing Damsel code. Work from the DICOM standard.
 - Running GPL programs as separate processes or containers is fine.
 
+## The DICOM standard
+
+It is free to read, but copyrighted by NEMA. Use its facts, such as numbers, UIDs and
+rules, and write them in our own words. Don't copy its text, figures or tables.
+
 ## Test images
 
 Real images must be public, de-identified by their publisher, and under a license that

@@ -30,7 +30,9 @@ turned down, and [what we plan to do](sdlc.md) are in Linear.
 - **Start with what the reader came for.** Background goes last, or goes away.
 - **Leave out what goes stale by itself**: file lists, versions, anything the code
   or `--help` already answers.
-- **Only what is true now.** Plans and drafts stay in Linear until they are.
+- **Only what is true now.** Plans and drafts stay in Linear until they are. The
+  exception is a specification that we build from, such as [DIMSE](dimse.md). It says
+  what isn't built yet.
 - **Cut as you add.** Adding feels safe and removing feels risky, so pages silt up.
 
 ## House rules
