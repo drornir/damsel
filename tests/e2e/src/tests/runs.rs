@@ -100,7 +100,11 @@ impl Fake {
         let (pacs, archive) = Shared::start(troubles.faults, nowhere);
         archive.switch(false);
         Self(Arc::new(Parts {
-            pacs: Pacs { name, ..pacs },
+            pacs: Pacs {
+                name,
+                listen: Pacs::profile(name).listen,
+                ..pacs
+            },
             archive,
             troubles,
             is_there: AtomicBool::new(troubles.is_there),
@@ -173,7 +177,8 @@ impl Deploy for Fake {
     }
 
     /// Lets the system pick a port, and tells the PACS.
-    fn listen(&self, _: &str) -> Result<Receiver, Error> {
+    fn listen(&self, addr: &str) -> Result<Receiver, Error> {
+        assert_eq!(addr, self.0.pacs.listen);
         assert!(!self.0.troubles.panics, "on purpose");
         self.log("listen");
         let receiver = Receiver::listen(&self.0.pacs, "127.0.0.1:0")?;
@@ -252,7 +257,8 @@ fn small(names: &[&str]) -> (Vec<Single>, Options) {
     let Command::All(how) = args.command else {
         panic!("{args:?}")
     };
-    let name = |it: &Single| check_name(&settings(it, &args.options, &Private::new()));
+    let pacs = Pacs::profile(ALL[0]);
+    let name = |it: &Single| check_name(&settings(it, &pacs, &args.options, &Private::new()));
     let mut commands = how.commands();
     commands.retain(|command| names.contains(&name(command)));
     assert_eq!(commands.len(), names.len());
@@ -312,7 +318,7 @@ fn checks_every_pacs() {
         assert_eq!(*setup, expected);
         assert!(pacs.implementation.is_some());
         // What it was asked to do.
-        let listen = Private::new().text("127.0.0.1:11190");
+        let listen = Private::new().text(&Pacs::profile(pacs.name).listen);
         let crash = Settings::Crash {
             rounds: 1,
             own_commands: false,
@@ -669,6 +675,29 @@ fn chooses_pacss() {
             error.kind(),
             clap::error::ErrorKind::MissingRequiredArgument
         );
+    }
+}
+
+#[test]
+fn every_pacs_sends_to_a_port_of_its_own() {
+    for name in ALL {
+        let files = Setup::of(name).files;
+        for other in ALL {
+            let listen = Pacs::profile(other).listen;
+            let (_, port) = listen.rsplit_once(':').unwrap();
+            let sends_there = files.values().any(|file| file.contains(port));
+            assert_eq!(sends_there, name == other, "{name}, {port}");
+        }
+    }
+}
+
+#[test]
+fn listens_elsewhere_only_when_asked() {
+    for name in ALL {
+        let pacs = Pacs::profile(name);
+        let listen = |args| parse(args).unwrap().options.listen(&pacs).to_owned();
+        assert_eq!(listen(&["all"]), pacs.listen);
+        assert_eq!(listen(&["--listen", "here:1", "all"]), "here:1");
     }
 }
 

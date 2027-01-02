@@ -164,8 +164,8 @@ impl<D: Deploy + Clone> Run<D> {
             ensure!(there.is_empty(), AlreadyThereSnafu { pacs });
         }
         let private = Private::new();
-        let unfinished = |command| {
-            let settings = settings(command, options, &private);
+        let unfinished = |command, pacs: &Pacs| {
+            let settings = settings(command, pacs, options, &private);
             results::Check::unfinished(settings, &private)
         };
         let planned = deploys.iter().map(|deploy| {
@@ -177,7 +177,7 @@ impl<D: Deploy + Clone> Run<D> {
                 calling_ae: private.text(&pacs.calling_ae),
                 implementation: None,
                 setup: Some(Setup::of(pacs.name)),
-                checks: commands.iter().map(unfinished).collect(),
+                checks: commands.iter().map(|it| unfinished(it, &pacs)).collect(),
             }
         });
         let mut results = Results::new(planned.collect());
@@ -233,7 +233,7 @@ impl<D: Deploy + Clone> Run<D> {
             if let Some(receiver) = &*receiver {
                 return Ok(Rc::clone(receiver));
             }
-            let new = Rc::new(deploy.listen(&options.listen)?);
+            let new = Rc::new(deploy.listen(options.listen(&pacs))?);
             Ok(receiver.insert(new).clone())
         };
         let mut is_ready = false;
@@ -306,7 +306,7 @@ impl<D: Deploy + Clone> Run<D> {
         options: &Options,
         listen: impl Fn() -> Result<Rc<Receiver>, Error>,
     ) -> results::Check {
-        let settings = settings(&command, options, &Private::new());
+        let settings = settings(&command, pacs, options, &Private::new());
         let name = check_name(&settings);
         let heading = format!("{}: {name}", pacs.name);
         let say = |line: String| self.lock().progress.result(&line);

@@ -125,10 +125,16 @@ struct Options {
     #[arg(long, global = true)]
     no_real_images: bool,
 
-    /// Where we take the images that we ask the PACS to send back, as host:port. The
-    /// PACSs in tests/e2e/other-pacs send them to port 11190
-    #[arg(long, default_value = "127.0.0.1:11190")]
-    listen: String,
+    /// Where we take the images that we ask the PACS to send back, as host:port, if not where
+    /// tests/e2e/other-pacs has it send them
+    #[arg(long)]
+    listen: Option<String>,
+}
+
+impl Options {
+    fn listen<'a>(&'a self, pacs: &'a Pacs) -> &'a str {
+        self.listen.as_deref().unwrap_or(&pacs.listen)
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -328,7 +334,7 @@ fn execute(args: Args, say: &dyn Fn(String)) -> Result<(), Error> {
     pacs.calling_ae = args.calling_ae.clone().unwrap_or(pacs.calling_ae);
 
     let private = Private::new();
-    let settings = settings(&command, &args.options, &private);
+    let settings = settings(&command, &pacs, &args.options, &private);
     let (path, shown_path) = match &args.results {
         Some(path) => (path.clone(), path.clone()),
         None => default_path(&format!("{}-{}", pacs.name, check_name(&settings))),
@@ -349,7 +355,7 @@ fn execute(args: Args, say: &dyn Fn(String)) -> Result<(), Error> {
     // If this fails, the check says why.
     results.pacs[0].implementation = implementation(&pacs, &private);
     let mut output = Output::new(&pacs, say);
-    let listen = || Receiver::listen(&pacs, &args.options.listen).map(Rc::new);
+    let listen = || Receiver::listen(&pacs, args.options.listen(&pacs)).map(Rc::new);
     let control = Compose::new(pacs.name);
     let result = perform(&pacs, command, &args.options, &control, listen, &mut output);
     results.pacs[0].checks = vec![output.into_check(settings, &result)];
@@ -392,9 +398,9 @@ fn known_setup(pacs: &Pacs, settings: &Settings) -> Option<Setup> {
     (is_ours && !has_own_commands).then(|| Setup::of(pacs.name))
 }
 
-fn settings(command: &Single, options: &Options, private: &Private) -> Settings {
+fn settings(command: &Single, pacs: &Pacs, options: &Options, private: &Private) -> Settings {
     let real_images = !options.no_real_images;
-    let listen = private.text(&options.listen);
+    let listen = private.text(options.listen(pacs));
     match command {
         Single::KnownSet(Check::Store) => Settings::Store { real_images },
         Single::KnownSet(Check::Find) => Settings::Find { real_images },
