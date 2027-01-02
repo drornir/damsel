@@ -1,12 +1,19 @@
 //! Runs the checks against fake PACSs, for the failures that a real one won't produce
 //! on demand.
 
+mod archive;
+mod crashes;
 mod liar;
+mod loads;
 mod moves;
 
 use std::{
     fs,
     net::{TcpListener, TcpStream},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     thread::{self, JoinHandle},
 };
 
@@ -16,7 +23,7 @@ use dicom_encoding::{TransferSyntax, TransferSyntaxIndex};
 use dicom_object::{FileMetaTableBuilder, InMemDicomObject};
 use dicom_transfer_syntax_registry::TransferSyntaxRegistry;
 use dicom_ul::{
-    Pdu, ServerAssociation, ServerAssociationOptions,
+    Pdu, ServerAssociation, ServerAssociationOptions, association,
     pdu::{PDataValue, PDataValueType},
 };
 
@@ -50,6 +57,10 @@ fn fake_pacs_once(behave: impl FnOnce(Association) + Send + 'static) -> (Pacs, J
 }
 
 fn accept(socket: TcpStream) -> Association {
+    try_accept(socket).unwrap()
+}
+
+fn try_accept(socket: TcpStream) -> Result<Association, association::Error> {
     ServerAssociationOptions::new()
         .accept_any()
         .with_transfer_syntax(uids::IMPLICIT_VR_LITTLE_ENDIAN)
@@ -57,8 +68,8 @@ fn accept(socket: TcpStream) -> Association {
         .with_abstract_syntax(uids::PATIENT_ROOT_QUERY_RETRIEVE_INFORMATION_MODEL_FIND)
         .with_abstract_syntax(uids::STUDY_ROOT_QUERY_RETRIEVE_INFORMATION_MODEL_FIND)
         .with_abstract_syntax(uids::STUDY_ROOT_QUERY_RETRIEVE_INFORMATION_MODEL_MOVE)
+        .with_abstract_syntax(uids::VERIFICATION)
         .establish(socket)
-        .unwrap()
 }
 
 fn pacs(addr: String) -> Pacs {
@@ -75,10 +86,17 @@ fn pacs(addr: String) -> Pacs {
 }
 
 /// Receives a request and its dataset, or `None` if asked to release the association.
-fn receive(association: &mut Association) -> Option<(InMemDicomObject, InMemDicomObject)> {
+fn receive(association: &mut Association) -> Option<Request> {
+    try_receive(association).unwrap()
+}
+
+type Request = (InMemDicomObject, InMemDicomObject);
+
+/// Fails if the connection breaks.
+fn try_receive(association: &mut Association) -> Result<Option<Request>, association::Error> {
     let (mut command, mut dataset) = (Vec::new(), Vec::new());
     loop {
-        match association.receive().unwrap() {
+        match association.receive()? {
             Pdu::PData { data } => {
                 for fragment in data {
                     match fragment.value_type {
@@ -86,19 +104,39 @@ fn receive(association: &mut Association) -> Option<(InMemDicomObject, InMemDico
                         PDataValueType::Data => {
                             dataset.extend(fragment.data);
                             if fragment.is_last {
-                                return Some((decode(&command), decode(&dataset)));
+                                return Ok(Some((decode(&command), decode(&dataset))));
                             }
                         }
                     }
                 }
             }
             Pdu::ReleaseRQ => {
-                association.send(&Pdu::ReleaseRP).unwrap();
-                return None;
+                association.send(&Pdu::ReleaseRP)?;
+                return Ok(None);
             }
             pdu => panic!("{pdu:?}"),
         }
     }
+}
+
+/// An image as a C-STORE brought it.
+fn stored(request: &InMemDicomObject, dataset: InMemDicomObject) -> Image {
+    Image {
+        instance_uid: text(request, tags::AFFECTED_SOP_INSTANCE_UID).unwrap(),
+        sop_class: text(request, tags::AFFECTED_SOP_CLASS_UID).unwrap(),
+        dataset,
+        transfer_syntax: &IMPLICIT_VR_LITTLE_ENDIAN,
+        kind: None,
+        is_turned_down: false,
+        reply: None,
+    }
+}
+
+/// Whether a C-MOVE with these keys asks for the image.
+fn is_asked_for(image: &InMemDicomObject, keys: &InMemDicomObject) -> bool {
+    keys.tags()
+        .filter(|&tag| tag != tags::QUERY_RETRIEVE_LEVEL)
+        .all(|tag| text(image, tag) == text(keys, tag))
 }
 
 fn decode(bytes: &[u8]) -> InMemDicomObject {
@@ -251,6 +289,45 @@ fn tampered(
     let pacs = find_with(set.images.clone(), tamper);
     let differences = differences(&pacs, &[query(&set, name)], &set.images);
     (differences.iter().map(ToString::to_string).collect(), set)
+}
+
+/// A kill at 50% of an image should come when that much of it is on its way.
+#[test]
+fn says_how_much_it_sent() {
+    let size = 4 << 20;
+    let received = Arc::new(AtomicUsize::new(0));
+    let counter = received.clone();
+    let (pacs, thread) = fake_pacs_once(move |mut association| {
+        while let Ok(Pdu::PData { data }) = association.receive() {
+            let dataset = data
+                .iter()
+                .filter(|part| part.value_type == PDataValueType::Data);
+            let length: usize = dataset.map(|part| part.data.len()).sum();
+            if counter.fetch_add(length, Ordering::Relaxed) > size {
+                return; // without a reply
+            }
+        }
+    });
+    let mut image = KnownSet::new().images.remove(0);
+    let pixels = PrimitiveValue::from(vec![0_u8; size]);
+    image
+        .dataset
+        .put(DataElement::new(tags::PIXEL_DATA, VR::OW, pixels));
+    let mut percents = Vec::new();
+    let result = dimse::associate(&pacs, known_set::SOP_CLASS, |association| {
+        store::store_one(association, &image, &mut |percent| {
+            percents.push(percent);
+            if percent == 50 {
+                thread::sleep(Duration::from_millis(100));
+                let received = received.load(Ordering::Relaxed);
+                let expected = size * 99 / 200..size * 101 / 200;
+                assert!(expected.contains(&received), "{received} of {size}");
+            }
+        })
+    });
+    assert!(result.is_err());
+    assert_eq!(percents, Vec::from_iter(1..=100));
+    thread.join().unwrap();
 }
 
 #[test]

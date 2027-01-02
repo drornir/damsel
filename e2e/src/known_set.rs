@@ -48,9 +48,13 @@ pub struct Image {
 impl Image {
     /// Whether the PACS said that it stored the image, possibly with a warning.
     pub fn is_confirmed(&self) -> bool {
-        self.reply
-            .is_some_and(|status| status == 0 || is_warning(status))
+        self.reply.is_some_and(is_confirmed)
     }
+}
+
+/// Whether a reply means that the PACS stored the image, possibly with a warning.
+pub fn is_confirmed(status: u16) -> bool {
+    status == 0 || is_warning(status)
 }
 
 /// Identifies it by UID, such as "image 2.25.1", and says which real image it is.
@@ -188,9 +192,10 @@ impl KnownSet {
                     images.extend((1..=size).map(|instance_number| {
                         first_pixel += 1;
                         Image::new(
+                            new_uid(),
                             instance_number,
-                            first_pixel,
                             study_elements.iter().chain(&series_elements).cloned(),
+                            gradient(first_pixel),
                         )
                     }));
                 }
@@ -223,15 +228,24 @@ impl From<RealImage> for Image {
     }
 }
 
-type Element = DataElement<InMemDicomObject>;
+pub type Element = DataElement<InMemDicomObject>;
+
+/// Of a square grayscale image.
+pub struct Pixels {
+    /// Width and height in pixels.
+    pub size: u16,
+    /// Of one pixel.
+    pub bits: u16,
+    pub bytes: Vec<u8>,
+}
 
 impl Image {
-    fn new(
+    pub fn new(
+        instance_uid: String,
         instance_number: usize,
-        first_pixel: u8,
         study_and_series: impl Iterator<Item = Element>,
+        pixels: Pixels,
     ) -> Self {
-        let instance_uid = new_uid();
         let number = |tag, value: u16| DataElement::new(tag, VR::US, PrimitiveValue::from(value));
         let dataset = InMemDicomObject::from_element_iter(study_and_series.chain([
             text(tags::CONVERSION_TYPE, VR::CS, "SYN"),
@@ -241,16 +255,16 @@ impl Image {
             text(tags::PATIENT_ORIENTATION, VR::CS, ""),
             number(tags::SAMPLES_PER_PIXEL, 1),
             text(tags::PHOTOMETRIC_INTERPRETATION, VR::CS, "MONOCHROME2"),
-            number(tags::ROWS, SIZE.into()),
-            number(tags::COLUMNS, SIZE.into()),
-            number(tags::BITS_ALLOCATED, 8),
-            number(tags::BITS_STORED, 8),
-            number(tags::HIGH_BIT, 7),
+            number(tags::ROWS, pixels.size),
+            number(tags::COLUMNS, pixels.size),
+            number(tags::BITS_ALLOCATED, pixels.bits),
+            number(tags::BITS_STORED, pixels.bits),
+            number(tags::HIGH_BIT, pixels.bits - 1),
             number(tags::PIXEL_REPRESENTATION, 0),
             DataElement::new(
                 tags::PIXEL_DATA,
                 VR::OW,
-                PrimitiveValue::U8(pixels(first_pixel).collect()),
+                PrimitiveValue::U8(pixels.bytes.into()),
             ),
         ]));
         Self {
@@ -268,13 +282,19 @@ impl Image {
 /// A gradient that is steeper downwards than sideways, so that a flipped, rotated
 /// or shifted image looks different. Every image starts at another value, so that a PACS
 /// can't mix up their pixels unnoticed.
-fn pixels(first: u8) -> impl Iterator<Item = u8> {
-    (0..SIZE)
-        .flat_map(|row| (0..SIZE).map(move |column| row * 3 + column))
-        .map(move |pixel| pixel.wrapping_add(first))
+fn gradient(first: u8) -> Pixels {
+    let rows = 0..SIZE;
+    Pixels {
+        size: SIZE.into(),
+        bits: 8,
+        bytes: rows
+            .flat_map(|row| (0..SIZE).map(move |column| row * 3 + column))
+            .map(|pixel| pixel.wrapping_add(first))
+            .collect(),
+    }
 }
 
-fn text(tag: dicom_core::Tag, vr: VR, value: &str) -> Element {
+pub fn text(tag: dicom_core::Tag, vr: VR, value: &str) -> Element {
     DataElement::new(tag, vr, PrimitiveValue::from(value))
 }
 

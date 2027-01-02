@@ -42,6 +42,11 @@ pub enum Problem {
     Repeated {
         object: String,
     },
+    /// An image came back in a form that can't be read.
+    Unreadable {
+        object: String,
+        error: Error,
+    },
     Value {
         object: String,
         tag: Tag,
@@ -60,6 +65,10 @@ pub enum Problem {
         counts: Counts,
         is_final: bool,
         arrived: usize,
+    },
+    /// Images didn't come with their series, but do come when asked for one by one.
+    LeftOut {
+        images: usize,
     },
     /// Instead of every image that is missing.
     NeverConnected {
@@ -116,6 +125,15 @@ impl fmt::Display for Difference {
                 counts.failed,
                 counts.warning,
                 counts.remaining
+            ),
+            Problem::Unreadable { object, error } => write!(
+                f,
+                "{object} can't be read: {}",
+                snafu::Report::from_error(error)
+            ),
+            Problem::LeftOut { images } => write!(
+                f,
+                "left out {images} of the images, which do come when asked for one by one"
             ),
             Problem::NeverConnected { receiver, images } => write!(
                 f,

@@ -10,7 +10,7 @@ use crate::{
     TIMEOUT,
     charset::{IMPLICIT_VR_LITTLE_ENDIAN, text, trimmed},
     compare::{Counts, Difference, Problem},
-    dimse::{Command, associate},
+    dimse::{Command, Request, associate},
     error::{Error, NeverConnectedSnafu, StalledSnafu},
     find::{Level, Query},
     known_set::Image,
@@ -29,6 +29,7 @@ struct Outcome {
 
 /// Asks the PACS to send the images that the queries match to the receiver, and passes
 /// on every difference between what arrives and the images that the PACS should have.
+/// Those that it didn't confirm may be missing.
 ///
 /// The queries may only have unique keys, such as those from [`crate::queries::presence`].
 ///
@@ -55,6 +56,7 @@ pub fn check<'a>(
             keys.all(|(tag, value)| text(&image.dataset, *tag).as_ref() == Some(value))
         };
         let expected: Vec<_> = images.clone().filter(is_expected).collect();
+        let confirmed = expected.iter().filter(|image| image.is_confirmed()).count();
 
         let outcome = request(pacs, receiver, query, &doing);
         let mut stalled = None;
@@ -66,7 +68,7 @@ pub fn check<'a>(
             Ok(outcome) => {
                 // The standard doesn't say how to end a move that matches nothing, and
                 // both success and failure are common.
-                let may_fail = expected.is_empty() && is_failure(outcome.status);
+                let may_fail = confirmed == 0 && is_failure(outcome.status);
                 if outcome.status != 0 && !may_fail {
                     report(Problem::Status {
                         status: outcome.status,
@@ -85,10 +87,10 @@ pub fn check<'a>(
             ) => return Err(error),
             Err(error) => report(Problem::Failed { error }),
         }
-        if !expected.is_empty() && receiver.last_active().is_none() {
+        if confirmed > 0 && receiver.last_active().is_none() {
             report(Problem::NeverConnected {
                 receiver: format!("{} at {}", pacs.calling_ae, receiver.addr),
-                images: expected.len(),
+                images: confirmed,
             });
         } else {
             compare(pacs, expected, &arrivals.images, &mut decompressed)
@@ -109,14 +111,14 @@ fn request(pacs: &Pacs, receiver: &Receiver, query: &Query, doing: &str) -> Resu
     };
     let started = Instant::now();
     associate(pacs, sop_class, |association| {
-        association.send(
+        let request = Request {
             sop_class,
-            &IMPLICIT_VR_LITTLE_ENDIAN,
-            0x0021, // C-MOVE-RQ
-            &[(tags::MOVE_DESTINATION, &pacs.calling_ae)],
-            &query.identifier(&[]),
-            doing,
-        )?;
+            transfer_syntax: &IMPLICIT_VR_LITTLE_ENDIAN,
+            command_field: 0x0021, // C-MOVE-RQ
+            command: &[(tags::MOVE_DESTINATION, &pacs.calling_ae)],
+            dataset: &query.identifier(&[]),
+        };
+        association.send(&request, doing)?;
         let mut pending = Vec::new();
         loop {
             match association.receive(doing) {
@@ -237,7 +239,10 @@ fn compare(
                         _ => true,
                     }));
                 }
-                Err(error) => problems.push(Problem::Failed { error }),
+                Err(error) => problems.push(Problem::Unreadable {
+                    object: sent.to_string(),
+                    error,
+                }),
             }
         } else if found.contains(uid) {
             problems.push(Problem::Repeated {
@@ -249,7 +254,8 @@ fn compare(
             });
         }
     }
-    problems.extend(expected.iter().map(|image| Problem::Missing {
+    let missing = expected.iter().filter(|image| image.is_confirmed());
+    problems.extend(missing.map(|image| Problem::Missing {
         object: image.to_string(),
     }));
     problems

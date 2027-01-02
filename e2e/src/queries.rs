@@ -15,7 +15,7 @@ pub fn presence<'a>(images: impl IntoIterator<Item = &'a Image>) -> Vec<Query> {
 }
 
 /// One for every study, series or image that the images belong to.
-fn presence_of<'a>(level: Level, images: impl IntoIterator<Item = &'a Image>) -> Vec<Query> {
+pub fn presence_of<'a>(level: Level, images: impl IntoIterator<Item = &'a Image>) -> Vec<Query> {
     objects(level, images).iter().map(one).collect()
 }
 

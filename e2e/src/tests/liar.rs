@@ -123,27 +123,15 @@ fn liar(fault: Fault, harness: Pacs) -> Pacs {
 fn entry(request: &InMemDicomObject, dataset: InMemDicomObject) -> Entry {
     Entry {
         listed: dataset.clone(),
-        file: Some(Image {
-            instance_uid: text(request, tags::AFFECTED_SOP_INSTANCE_UID).unwrap(),
-            sop_class: text(request, tags::AFFECTED_SOP_CLASS_UID).unwrap(),
-            dataset,
-            transfer_syntax: &IMPLICIT_VR_LITTLE_ENDIAN,
-            kind: None,
-            is_turned_down: false,
-            reply: None,
-        }),
+        file: Some(stored(request, dataset)),
     }
 }
 
 /// The images that have exactly these keys.
 fn files(entries: &[Entry], query: &InMemDicomObject) -> Vec<Image> {
-    let is_match = |entry: &&Entry| {
-        query
-            .tags()
-            .filter(|&tag| tag != tags::QUERY_RETRIEVE_LEVEL)
-            .all(|tag| text(&entry.listed, tag) == text(query, tag))
-    };
-    let matches = entries.iter().filter(is_match);
+    let matches = entries
+        .iter()
+        .filter(|entry| is_asked_for(&entry.listed, query));
     matches.filter_map(|entry| entry.file.clone()).collect()
 }
 

@@ -1,7 +1,6 @@
 //! Test harness that checks a running PACS from the outside.
 //!
-//! Every check sends a known set of images with C-STORE, and then looks at what the
-//! PACS makes of them.
+//! Every check sends images with C-STORE, and then looks at what the PACS makes of them.
 
 #![expect(
     clippy::result_large_err,
@@ -10,16 +9,21 @@
 
 mod charset;
 mod compare;
+mod control;
+mod crash;
 mod dimse;
 mod download;
 mod error;
 mod find;
 mod known_set;
+mod load;
+mod output;
 mod pacs;
 mod queries;
 mod real_images;
 mod receive;
 mod retrieve;
+mod scan;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -30,6 +34,7 @@ use clap::{Parser, Subcommand};
 use snafu::ensure;
 
 use compare::Difference;
+use control::Commands;
 use error::{DifferencesSnafu, Error};
 use known_set::KnownSet;
 use pacs::{Pacs, PacsName};
@@ -41,8 +46,8 @@ const TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
 
 /// Check a running PACS from the outside.
 ///
-/// Every run adds the known set to the PACS, a few patients, and doesn't remove them.
-/// Its real images are public, and are downloaded on the first run.
+/// Every run adds fake patients to the PACS, and doesn't remove them. The known set is a
+/// few of them, with public real images that are downloaded on the first run.
 #[derive(Debug, Parser)]
 struct Args {
     /// Which PACS to check
@@ -62,7 +67,7 @@ struct Args {
     #[arg(long)]
     calling_ae: Option<String>,
 
-    /// Leave out the real images, to run offline or faster
+    /// Leave the real images out of the known set, to run offline or faster
     #[arg(long, global = true)]
     no_real_images: bool,
 
@@ -72,9 +77,53 @@ struct Args {
     listen: String,
 
     #[command(subcommand)]
-    check: Check,
+    command: Command,
 }
 
+#[derive(Debug, Subcommand)]
+enum Command {
+    #[command(flatten)]
+    KnownSet(Check),
+
+    /// Kill the PACS while it takes images, start it again, and check that it has every
+    /// image it confirmed. Repeat that, each time with the kill at another moment
+    ///
+    /// This ends the process, not the machine, so it doesn't show whether images would
+    /// survive a power cut.
+    Crash {
+        /// How many times to kill the PACS. Every run goes through the same moments, so
+        /// ask for more rounds to try others
+        #[arg(long, default_value = "20", value_parser = clap::value_parser!(u16).range(1..))]
+        rounds: u16,
+
+        /// Shell command that ends the PACS at once, such as `pkill -9 damsel`. By default,
+        /// `docker compose kill` with the compose file in e2e/pacs
+        #[arg(long, requires = "start")]
+        kill: Option<String>,
+
+        /// Shell command that starts the PACS again with the data it had, such as
+        /// `damsel >>damsel.log 2>&1 &`. By default, `docker compose up -d --wait`
+        #[arg(long, requires = "kill")]
+        start: Option<String>,
+    },
+    /// Send CT-sized images from many scanners at once, and check that the PACS has every
+    /// image it confirmed
+    ///
+    /// The speed depends on the machine, and no speed is wrong. Use a release build, as a
+    /// debug build of the harness slows the senders down.
+    Load {
+        /// How many scanners send at once. Each number is a run of its own
+        #[arg(long, value_delimiter = ',', default_value = "1,10,50",
+              value_parser = clap::value_parser!(u16).range(1..))]
+        scanners: Vec<u16>,
+
+        /// How many images each scanner sends, of 0.5 MB each
+        #[arg(long, default_value = "20", value_parser = clap::value_parser!(u16).range(1..))]
+        images: u16,
+    },
+}
+
+/// The checks that store the known set.
 #[derive(Debug, Clone, Copy, PartialEq, Subcommand)]
 enum Check {
     /// Store the known set, and check that C-FIND lists every image
@@ -93,19 +142,38 @@ fn main() -> Result<(), Error> {
     pacs.called_ae = args.called_ae.unwrap_or(pacs.called_ae);
     pacs.calling_ae = args.calling_ae.unwrap_or(pacs.calling_ae);
 
-    // First, so that nothing is stored if the port is taken.
-    let receiver = match args.check {
-        Check::Move => Some(Receiver::listen(&pacs, &args.listen)?),
-        Check::Store | Check::Find => None,
-    };
+    let say = |line| println!("{line}");
 
-    let mut set = KnownSet::new();
-    if !args.no_real_images {
-        set.add_real(real_images::load()?);
+    // First in every check, so that nothing is stored if the port is taken.
+    let listen = || Receiver::listen(&pacs, &args.listen);
+    match args.command {
+        Command::KnownSet(check) => {
+            let receiver = match check {
+                Check::Move => Some(listen()?),
+                Check::Store | Check::Find => None,
+            };
+            let mut set = KnownSet::new();
+            if !args.no_real_images {
+                set.add_real(real_images::load()?);
+            }
+            run(&pacs, check, receiver.as_ref(), set, say)
+        }
+        Command::Crash {
+            rounds,
+            kill,
+            start,
+        } => {
+            let commands = match (kill, start) {
+                (Some(kill), Some(start)) => Commands { kill, start },
+                _ => Commands::compose(pacs.name),
+            };
+            crash::run(&pacs, &listen()?, &commands, rounds.into(), say)
+        }
+        Command::Load { scanners, images } => {
+            let numbers: Vec<_> = scanners.into_iter().map(usize::from).collect();
+            load::run(&pacs, &listen()?, &numbers, images.into(), say)
+        }
     }
-    run(&pacs, args.check, receiver.as_ref(), set, |line| {
-        println!("{line}");
-    })
 }
 
 /// Stores the set, and checks what the PACS makes of it. `say` gets every line of the

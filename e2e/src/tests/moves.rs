@@ -33,14 +33,7 @@ fn fake(
         while let Some((request, identifier)) = receive(&mut association) {
             let destination = text(&request, tags::MOVE_DESTINATION);
             assert_eq!(destination.as_deref(), Some("DAMSEL_E2E"));
-            let keys: Vec<_> = identifier
-                .tags()
-                .filter(|&tag| tag != tags::QUERY_RETRIEVE_LEVEL)
-                .collect();
-            let is_match = |image: &&Image| {
-                keys.iter()
-                    .all(|&tag| text(&image.dataset, tag) == text(&identifier, tag))
-            };
+            let is_match = |image: &&Image| is_asked_for(&image.dataset, &identifier);
             let matches = images.iter().filter(is_match).cloned().collect();
             let (status, mut replies) = answer(matches, &|images| {
                 store::store(&harness, images).unwrap();
@@ -80,7 +73,7 @@ fn fake(
 }
 
 /// The harness, as the fake PACS sends images to it.
-fn harness(addr: SocketAddr) -> Pacs {
+pub fn harness(addr: SocketAddr) -> Pacs {
     Pacs {
         addr: addr.to_string(),
         called_ae: "DAMSEL_E2E".to_owned(),
@@ -454,6 +447,18 @@ fn never_connects_and_says_so() {
     );
 }
 
+/// An image that wasn't confirmed may be missing, so a PACS that fails to send it isn't
+/// wrong.
+#[test]
+fn has_nothing_confirmed() {
+    let mut fake = fake(|images, _| (0xA801, vec![(0, images.len(), 0)]));
+    let images = fake.set.images.iter_mut();
+    images.for_each(|image| image.reply = None);
+    let (said, result) = fake.move_series();
+    result.unwrap();
+    assert!(said.is_empty(), "{said:?}");
+}
+
 #[test]
 fn stalls() {
     let fake = fake(|mut images, send| {
@@ -482,6 +487,22 @@ fn slow_but_sending() {
     assert!(said.is_empty(), "{said:?}");
 }
 
+/// Connects to the harness, and breaks the connection in the middle of a command.
+pub fn hang_up(harness: Pacs) {
+    let mut association = ClientAssociationOptions::new()
+        .called_ae_title(harness.called_ae)
+        .with_presentation_context(known_set::SOP_CLASS, vec![uids::IMPLICIT_VR_LITTLE_ENDIAN])
+        .establish(harness.addr)
+        .unwrap();
+    let data = vec![PDataValue {
+        presentation_context_id: 1,
+        value_type: PDataValueType::Command,
+        is_last: false,
+        data: vec![0; 10],
+    }];
+    association.send(&Pdu::PData { data }).unwrap();
+}
+
 /// Connections that go wrong in the middle of a move.
 #[test]
 fn broken_connections() {
@@ -495,26 +516,7 @@ fn broken_connections() {
             },
             "opening an association with us",
         ),
-        (
-            |harness| {
-                let mut association = ClientAssociationOptions::new()
-                    .called_ae_title(harness.called_ae)
-                    .with_presentation_context(
-                        known_set::SOP_CLASS,
-                        vec![uids::IMPLICIT_VR_LITTLE_ENDIAN],
-                    )
-                    .establish(harness.addr)
-                    .unwrap();
-                let data = vec![PDataValue {
-                    presentation_context_id: 1,
-                    value_type: PDataValueType::Command,
-                    is_last: false,
-                    data: vec![0; 10],
-                }];
-                association.send(&Pdu::PData { data }).unwrap();
-            },
-            "sending us images",
-        ),
+        (hang_up, "sending us images"),
     ];
     for (connect, doing) in cases {
         let fake = fake(|_, _| (0xB000, vec![(0, 3, 0)]));

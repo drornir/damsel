@@ -1,7 +1,10 @@
-use std::{io, net::SocketAddr, path::PathBuf};
+use std::{io, net::SocketAddr, path::PathBuf, process::ExitStatus, time::Duration};
 
 use dicom_encoding::text::EncodeTextError;
-use dicom_ul::{association, pdu::AbortRQSource};
+use dicom_ul::{
+    association,
+    pdu::{AbortRQSource, AssociationRJResult},
+};
 use snafu::Snafu;
 
 use crate::{TIMEOUT, pacs::PacsName};
@@ -156,6 +159,41 @@ pub enum Error {
     #[snafu(display("dicom-rs can't write {name} exactly as it was"))]
     NotLossless { name: String },
 
+    #[snafu(display("could not run the command {command:?}"))]
+    RunCommand { command: String, source: io::Error },
+
+    /// The reason is in what the command printed.
+    #[snafu(display("the command {command:?} failed: {status}"))]
+    CommandFailed { command: String, status: ExitStatus },
+
+    #[snafu(display("{called_ae} at {addr} kept taking images after the kill command was done"))]
+    StillRunning { called_ae: String, addr: String },
+
+    #[snafu(display(
+        "{called_ae} at {addr} did not accept associations within {waited:?} after it was \
+         killed and started again"
+    ))]
+    NotBack {
+        called_ae: String,
+        addr: String,
+        waited: Duration,
+        #[snafu(source(from(Error, Box::new)))]
+        source: Box<Error>,
+    },
+
     #[snafu(display("{pacs} got {count} things wrong"))]
     Differences { pacs: PacsName, count: usize },
+}
+
+impl Error {
+    /// Whether the PACS rejected an association, but says that it may accept one later.
+    pub fn is_temporary_rejection(&self) -> bool {
+        matches!(
+            self,
+            Self::Rejected {
+                source: association::Error::Rejected { association_rj, .. },
+                ..
+            } if association_rj.result == AssociationRJResult::Transient
+        )
+    }
 }
