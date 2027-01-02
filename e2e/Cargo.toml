@@ -11,12 +11,13 @@ workspace = true
 
 [dependencies]
 clap = { version = "4.6", features = ["derive"] }
+# The harness talks DICOM with dicom-rs and never with crates/dimse, so that it can't
+# share a networking bug with Damsel and miss it.
 dicom-core = "0.10.1"
 dicom-dictionary-std = "0.10.1"
+dicom-encoding = { version = "0.10.1", default-features = false }
 dicom-object = "0.10.1"
 dicom-transfer-syntax-registry = { version = "0.10.1", default-features = false }
 dicom-ul = "0.10.1"
-minreq = "3.0"
-serde_json = "1.0"
 snafu = "0.9"
 uuid = { version = "1.30", features = ["v4"] }

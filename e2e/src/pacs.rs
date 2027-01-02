@@ -1,0 +1,68 @@
+//! The PACSs we know how to test.
+
+use std::fmt;
+
+use clap::ValueEnum;
+use dicom_core::Tag;
+use dicom_dictionary_std::tags;
+
+use crate::find::Level;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum PacsName {
+    Dcm4chee,
+    Orthanc,
+    Dcmqrscp,
+}
+
+impl fmt::Display for PacsName {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(match self {
+            Self::Dcm4chee => "dcm4chee",
+            Self::Orthanc => "orthanc",
+            Self::Dcmqrscp => "dcmqrscp",
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Pacs {
+    pub name: PacsName,
+    /// As host:port.
+    pub addr: String,
+    pub called_ae: String,
+    pub calling_ae: String,
+    /// Accepted difference: optional C-FIND keys that the PACS ignores when matching,
+    /// and leaves out of its answers. DICOM PS3.4, C.2.2.1.3 allows that, for optional
+    /// keys only.
+    pub unsupported_keys: &'static [(Level, Tag)],
+}
+
+impl Pacs {
+    /// The PACS as it runs from `e2e/pacs`.
+    pub fn profile(name: PacsName) -> Self {
+        let (addr, called_ae) = match name {
+            PacsName::Dcm4chee => ("127.0.0.1:11112", "DCM4CHEE"),
+            PacsName::Orthanc => ("127.0.0.1:4242", "ORTHANC"),
+            PacsName::Dcmqrscp => ("127.0.0.1:11113", "DCMQRSCP"),
+        };
+        Self {
+            name,
+            addr: addr.to_owned(),
+            called_ae: called_ae.to_owned(),
+            calling_ae: "DAMSEL_E2E".to_owned(),
+            unsupported_keys: match name {
+                PacsName::Dcm4chee | PacsName::Orthanc => &[],
+                // Seen with DCMTK 3.6.9 and 3.7.0.
+                PacsName::Dcmqrscp => &[
+                    (Level::Study, tags::MODALITIES_IN_STUDY),
+                    (Level::Study, tags::NUMBER_OF_STUDY_RELATED_SERIES),
+                    (Level::Study, tags::NUMBER_OF_STUDY_RELATED_INSTANCES),
+                    (Level::Series, tags::SERIES_DESCRIPTION),
+                    (Level::Series, tags::NUMBER_OF_SERIES_RELATED_INSTANCES),
+                    (Level::Image, tags::SOP_CLASS_UID),
+                ],
+            },
+        }
+    }
+}
