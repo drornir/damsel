@@ -75,9 +75,9 @@ struct Args {
     check: Check,
 }
 
-#[derive(Debug, Clone, Copy, Subcommand)]
+#[derive(Debug, Clone, Copy, PartialEq, Subcommand)]
 enum Check {
-    /// Store the known set, and check that every image is there
+    /// Store the known set, and check that C-FIND lists every image
     Store,
     /// Store the known set, and check that C-FIND returns exactly what was sent
     Find,
@@ -99,21 +99,36 @@ fn main() -> Result<(), Error> {
         Check::Store | Check::Find => None,
     };
 
-    let mut count = 0_usize;
-    let mut wrong = |what: String| {
-        println!("{}: {what}", pacs.name);
-        count += 1;
-    };
-
     let mut set = KnownSet::new();
     if !args.no_real_images {
         set.add_real(real_images::load()?);
     }
-    let stored = store::store(&pacs, &mut set.images);
+    run(&pacs, args.check, receiver.as_ref(), set, |line| {
+        println!("{line}");
+    })
+}
+
+/// Stores the set, and checks what the PACS makes of it. `say` gets every line of the
+/// output.
+fn run(
+    pacs: &Pacs,
+    check: Check,
+    receiver: Option<&Receiver>,
+    mut set: KnownSet,
+    say: impl Fn(String),
+) -> Result<(), Error> {
+    let say = |what: String| say(format!("{}: {what}", pacs.name));
+    let mut count = 0_usize;
+    let mut wrong = |what: String| {
+        say(what);
+        count += 1;
+    };
+
+    let stored = store::store(pacs, &mut set.images);
     for image in &set.images {
         match image.reply {
             Some(status) if store::is_warning(status) => {
-                println!("{}: stored {image} with warning 0x{status:04X}", pacs.name)
+                say(format!("stored {image} with warning 0x{status:04X}"));
             }
             Some(status) if status != 0 => {
                 wrong(format!("refused {image} with status 0x{status:04X}"));
@@ -122,40 +137,37 @@ fn main() -> Result<(), Error> {
         }
     }
     for (what, count) in store::turned_down(&set.images) {
-        println!("{}: does not accept {what}: {count} not sent", pacs.name);
+        say(format!("does not accept {what}: {count} not sent"));
     }
     let confirmed = || set.images.iter().filter(|image| image.is_confirmed());
-    println!(
-        "{}: confirmed {} of {} images",
-        pacs.name,
+    say(format!(
+        "confirmed {} of {} images",
         confirmed().count(),
         set.images.len()
-    );
+    ));
     stored?;
     if confirmed().next().is_none() {
         wrong("stored nothing, so there is nothing to check".to_owned());
     }
 
-    let queries = match args.check {
+    let queries = match check {
         Check::Store => queries::presence(confirmed()),
         Check::Find => queries::all(&set),
         Check::Move => queries::moves(confirmed()),
     };
     let mut report = |difference: Difference| wrong(difference.to_string());
-    match &receiver {
+    match receiver {
         Some(receiver) => {
-            let decompressed =
-                retrieve::check(&pacs, receiver, &queries, confirmed(), &mut report)?;
+            let decompressed = retrieve::check(pacs, receiver, &queries, confirmed(), &mut report)?;
             if decompressed > 0 {
-                println!(
-                    "{}: decompressed {decompressed} images, so their pixels were not compared",
-                    pacs.name
-                );
+                say(format!(
+                    "decompressed {decompressed} images, so their pixels were not compared"
+                ));
             }
         }
-        None => compare::check(&pacs, &queries, confirmed(), &mut report)?,
+        None => compare::check(pacs, &queries, confirmed(), &mut report)?,
     }
-    println!("{}: answered {} queries", pacs.name, queries.len());
+    say(format!("answered {} queries", queries.len()));
     ensure!(
         count == 0,
         DifferencesSnafu {

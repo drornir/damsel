@@ -246,10 +246,11 @@ fn changed_attributes() {
 #[test]
 fn recorded_change() {
     for (original, accepted, differences) in [
-        (Some("093000"), true, 0),
-        (Some("093000"), false, 2),
-        (Some("093001"), true, 1),
-        (None, true, 1),
+        (Some("093000"), &[tags::STUDY_TIME][..], 0),
+        (Some("093000"), &[tags::STUDY_DATE], 1),
+        (Some("093000"), &[], 2),
+        (Some("093001"), &[tags::STUDY_TIME], 1),
+        (None, &[tags::STUDY_TIME], 1),
     ] {
         let mut fake = tampering(move |images| {
             let image = &mut images[2].dataset;
@@ -267,9 +268,7 @@ fn recorded_change() {
                 image.put(change);
             });
         });
-        if accepted {
-            fake.pacs.changed_attributes = &[tags::STUDY_TIME];
-        }
+        fake.pacs.changed_attributes = accepted;
         let (said, _) = fake.move_series();
         assert_eq!(said.len(), differences, "{said:?}");
     }
@@ -299,6 +298,29 @@ fn decompressed_image() {
         assert_eq!(said.len(), differences, "{said:?}");
         assert_eq!(decompressed.unwrap(), 1);
     }
+}
+
+/// The same compressed pixels, but labelled as another kind of compression, so that they
+/// can't be read.
+#[test]
+fn mislabelled_compression() {
+    let compress = |image: &mut Image, syntax| {
+        image.transfer_syntax = transfer_syntax(syntax);
+        let pixels = PixelFragmentSequence::new(vec![], vec![vec![1_u8, 2]]);
+        image
+            .dataset
+            .put(DataElement::new(tags::PIXEL_DATA, VR::OB, pixels));
+    };
+    let mut fake = tampering(move |images| compress(&mut images[2], uids::JPEG2000_LOSSLESS));
+    compress(&mut fake.set.images[2], uids::JPEG_LOSSLESS);
+    let (said, _) = fake.move_series();
+    let what = format!(
+        "image {}: TransferSyntaxUID should be {:?}, but is {:?}",
+        fake.uid(2),
+        uids::JPEG_LOSSLESS,
+        uids::JPEG2000_LOSSLESS
+    );
+    assert_eq!(said, [what]);
 }
 
 /// The set has no sequences or compressed pixels, so this doesn't go through a PACS.

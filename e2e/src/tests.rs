@@ -1,6 +1,7 @@
 //! Runs the checks against fake PACSs, for the failures that a real one won't produce
 //! on demand.
 
+mod liar;
 mod moves;
 
 use std::{

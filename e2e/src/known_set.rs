@@ -146,6 +146,7 @@ impl KnownSet {
         let run = &Uuid::new_v4().simple().to_string().to_uppercase()[..8];
         let mut images = Vec::new();
         let mut studies = 0;
+        let mut first_pixel = 0;
         for (patient_number, patient) in (1..).zip(&PATIENTS) {
             for (study_id, study) in (1..).zip(&STUDIES) {
                 studies += 1;
@@ -185,8 +186,10 @@ impl KnownSet {
                         text(tags::MODALITY, VR::CS, modality),
                     ];
                     images.extend((1..=size).map(|instance_number| {
+                        first_pixel += 1;
                         Image::new(
                             instance_number,
+                            first_pixel,
                             study_elements.iter().chain(&series_elements).cloned(),
                         )
                     }));
@@ -223,7 +226,11 @@ impl From<RealImage> for Image {
 type Element = DataElement<InMemDicomObject>;
 
 impl Image {
-    fn new(instance_number: usize, study_and_series: impl Iterator<Item = Element>) -> Self {
+    fn new(
+        instance_number: usize,
+        first_pixel: u8,
+        study_and_series: impl Iterator<Item = Element>,
+    ) -> Self {
         let instance_uid = new_uid();
         let number = |tag, value: u16| DataElement::new(tag, VR::US, PrimitiveValue::from(value));
         let dataset = InMemDicomObject::from_element_iter(study_and_series.chain([
@@ -243,7 +250,7 @@ impl Image {
             DataElement::new(
                 tags::PIXEL_DATA,
                 VR::OW,
-                PrimitiveValue::U8(pixels().collect()),
+                PrimitiveValue::U8(pixels(first_pixel).collect()),
             ),
         ]));
         Self {
@@ -259,9 +266,12 @@ impl Image {
 }
 
 /// A gradient that is steeper downwards than sideways, so that a flipped, rotated
-/// or shifted image looks different.
-fn pixels() -> impl Iterator<Item = u8> {
-    (0..SIZE).flat_map(|row| (0..SIZE).map(move |column| row * 3 + column))
+/// or shifted image looks different. Every image starts at another value, so that a PACS
+/// can't mix up their pixels unnoticed.
+fn pixels(first: u8) -> impl Iterator<Item = u8> {
+    (0..SIZE)
+        .flat_map(|row| (0..SIZE).map(move |column| row * 3 + column))
+        .map(move |pixel| pixel.wrapping_add(first))
 }
 
 fn text(tag: dicom_core::Tag, vr: VR, value: &str) -> Element {
