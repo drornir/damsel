@@ -18,6 +18,36 @@ const MAXIMUM: u32 = 16_384;
 /// For all PDUs but P-DATA-TFs.
 const LIMIT: u32 = 1 << 20;
 const IMPLICIT: &[u8] = b"1.2.840.10008.1.2";
+const EXPLICIT: &[u8] = b"1.2.840.10008.1.2.1";
+const BIG_ENDIAN: &[u8] = b"1.2.840.10008.1.2.2";
+const CT_IMAGES: &[u8] = b"1.2.840.10008.5.1.4.1.1.2";
+const PRINTING: &[u8] = b"1.2.840.10008.5.1.1.9";
+/// Not for images, so they have no compression.
+const PLAIN: &[&[u8]] = &[
+    b"1.2.840.10008.1.1",
+    b"1.2.840.10008.5.1.4.1.2.1.1",
+    b"1.2.840.10008.5.1.4.1.2.1.2",
+    b"1.2.840.10008.5.1.4.1.2.2.1",
+    b"1.2.840.10008.5.1.4.1.2.2.2",
+];
+
+/// Whether it is one of those that `docs/dev/dimse/negotiation.md` wants for images, without
+/// Big Endian.
+fn is_for_images(syntax: &[u8]) -> bool {
+    let syntax = std::str::from_utf8(syntax).unwrap();
+    let Some(end) = syntax.strip_prefix("1.2.840.10008.1.2") else {
+        return false;
+    };
+    let parts = Vec::from_iter(end.split('.').skip(1).map(|it| it.parse::<u32>().unwrap()));
+    match parts[..] {
+        [] | [1 | 5] | [1, 98 | 99] | [8, 1] | [4, 100..=106, 1] => true,
+        [4, last] => matches!(
+            last,
+            50 | 51 | 57 | 70 | 80 | 81 | 90..=93 | 100..=108 | 110..=112 | 201..=203
+        ),
+        _ => false,
+    }
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Fault {
@@ -34,6 +64,12 @@ enum Fault {
     Deaf,
     /// Closes the connection right after it answered a release.
     Hasty,
+    /// Takes Big Endian if it can, and otherwise the last transfer syntax that it knows.
+    OddTaste,
+    /// Knows only C-ECHO and CT images without compression, and each SOP class of images once.
+    Basic,
+    /// Takes the first answer for that to its first context.
+    ByPosition,
     Breaks(Rule),
 }
 
@@ -185,38 +221,53 @@ impl Server {
         if name_of(name.unwrap()) != b"1.2.840.10008.3.1.1.1" {
             return Err(Reject(1, 1, 2));
         }
+        let title = |at: usize| request[at..at + 16].trim_ascii();
+        if title(10) != b"FAKE" {
+            return Err(Reject(1, 1, 7));
+        }
+        if title(26) != b"DAMSEL_E2E" {
+            return Err(Reject(1, 1, 3));
+        }
         let maximum = maximum(&user)?;
         if (1..8).contains(&maximum) {
             return Err(Reject(1, 1, 1));
         }
         let mut accepted = Vec::new();
         let mut answers = Vec::new();
-        for (id, parts) in contexts {
-            let of = |kind| parts.iter().filter(move |it| it.kind == kind);
-            let class = of(ABSTRACT_SYNTAX).next().map(name_of);
-            let result = match () {
-                () if self.fault == Fault::Careless => 0,
-                // No SOP class has a space in it.
-                () if class.is_none_or(|it| it.contains(&b' ')) => 3,
-                () if !of(TRANSFER_SYNTAX).any(|it| name_of(it) == IMPLICIT) => 4,
-                () => 0,
-            };
-            if result == 0 {
-                accepted.push(id);
+        for (index, (id, parts)) in contexts.iter().enumerate() {
+            let choice = self.choose(parts, &contexts, index);
+            if choice.is_ok() {
+                accepted.push(*id);
             }
-            let mut syntax = item(TRANSFER_SYNTAX, IMPLICIT);
+            let result = choice.err().unwrap_or(0);
+            let offered = parts.iter().find(|it| it.kind == TRANSFER_SYNTAX);
+            let first = offered.map_or(IMPLICIT, name_of);
+            let mut name = choice.unwrap_or(first).to_vec();
+            if result == 0 && self.breaks(inspect::CHOICE) {
+                name = b"2.25.99999".to_vec();
+            }
             if self.breaks(inspect::UID_PADDING) {
-                syntax = item(TRANSFER_SYNTAX, &uid("1.2.840.10008.1.2"));
+                name.push(0);
+            }
+            let mut syntax = item(TRANSFER_SYNTAX, &name);
+            if result != 0 && self.breaks(inspect::REFUSED_SYNTAX) {
+                syntax.clear();
             }
             if self.breaks(inspect::LENGTHS) {
                 syntax = item_with(TRANSFER_SYNTAX, 0, 99, IMPLICIT);
             }
-            answers.push(item(ANSWERED, &[&[id, 0, result, 0], &syntax[..]].concat()));
+            answers.push(item(
+                ANSWERED,
+                &[&[*id, 0, result, 0], &syntax[..]].concat(),
+            ));
+        }
+        if self.breaks(inspect::ANSWERS) {
+            answers.push(answers[0].clone());
         }
         let mut parts = vec![
             item(APPLICATION_CONTEXT, b"1.2.840.10008.3.1.1.1"),
             answers.concat(),
-            our_user(),
+            self.our_user(Some(&user)),
         ];
         if self.breaks(inspect::ITEM_COUNT) {
             parts.remove(0);
@@ -237,6 +288,59 @@ impl Server {
         Ok((open, pdu(ACCEPT, &contents)))
     }
 
+    /// The transfer syntax for one of the offered contexts, or the result that refuses it.
+    fn choose<'a>(
+        &self,
+        parts: &[Item<'a>],
+        contexts: &[(u8, Vec<Item>)],
+        index: usize,
+    ) -> Result<&'a [u8], u8> {
+        fn syntaxes<'a>(parts: &[Item<'a>]) -> Vec<&'a [u8]> {
+            let syntaxes = parts.iter().filter(|it| it.kind == TRANSFER_SYNTAX);
+            syntaxes.map(name_of).collect()
+        }
+        let class_of = |parts: &[Item]| {
+            let class = parts.iter().find(|it| it.kind == ABSTRACT_SYNTAX);
+            class.map(|it| name_of(it).to_vec())
+        };
+        if self.fault == Fault::Careless {
+            return Ok(IMPLICIT);
+        }
+        let class = class_of(parts).ok_or(3)?;
+        let is_uid = class.iter().all(|it| it.is_ascii_digit() || *it == b'.');
+        if !is_uid || class == PRINTING {
+            return Err(3);
+        }
+        let is_plain = PLAIN.contains(&&class[..]);
+        let is_basic = self.fault == Fault::Basic;
+        let mut before = contexts[..index].iter();
+        if is_basic && class != PLAIN[0] {
+            if class != CT_IMAGES {
+                return Err(3);
+            }
+            if before.any(|(_, parts)| class_of(parts).as_ref() == Some(&class)) {
+                return Err(4);
+            }
+        }
+        let takes = |syntax: &[u8]| match is_plain || is_basic {
+            true => [IMPLICIT, EXPLICIT].contains(&syntax),
+            false => !syntax.contains(&b' ') && is_for_images(syntax),
+        };
+        let offered = syntaxes(parts);
+        let big = offered.iter().find(|it| **it == BIG_ENDIAN);
+        let big = big.filter(|_| !is_plain && !is_basic);
+        let mut taken = offered.iter().filter(|it| takes(it));
+        if self.fault == Fault::OddTaste {
+            return big.or(taken.next_back()).copied().ok_or(4);
+        }
+        let mut same = contexts
+            .iter()
+            .filter(|(_, parts)| class_of(parts).as_ref() == Some(&class));
+        let has_better = same.any(|(_, parts)| syntaxes(parts).iter().any(|it| takes(it)));
+        let big = big.filter(|_| !has_better);
+        taken.next().or(big).copied().ok_or(4)
+    }
+
     /// The items of the user information, and those of each context with its ID.
     #[expect(clippy::type_complexity, reason = "it is only for here")]
     fn parts<'a>(
@@ -246,7 +350,9 @@ impl Server {
     ) -> Result<(Vec<Item<'a>>, Vec<(u8, Vec<Item<'a>>)>), Stop> {
         let all = items(&pdu[ITEMS..]).ok_or(abort_for(6))?;
         let of = |kind| all.iter().filter(move |it| it.kind == kind);
-        if one(&all, APPLICATION_CONTEXT)?.is_none() || of(context).count() == 0 {
+        if one(&all, APPLICATION_CONTEXT)?.is_none()
+            || context == OFFERED && of(context).count() == 0
+        {
             return Err(abort_for(5));
         }
         let mut contexts = Vec::<(u8, Vec<Item>)>::new();
@@ -273,7 +379,9 @@ impl Server {
                 let inner = contexts.iter().flat_map(|(_, parts)| parts);
                 all.iter().chain(inner).chain(&user)
             };
-            let known = [0x10, 0x20, 0x21, 0x30, 0x40, 0x50, 0x51, 0x52, 0x55];
+            let known = [
+                0x10, 0x20, 0x21, 0x30, 0x40, 0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58,
+            ];
             let is_right = |it: &Item| {
                 it.reserved == 0 && known.contains(&it.kind) && it.contents.last() != Some(&0)
             };
@@ -285,6 +393,27 @@ impl Server {
             }
         }
         Ok((user, contexts))
+    }
+
+    /// `asked` is what the other side sent, if this is an answer.
+    fn our_user(&self, asked: Option<&[Item]>) -> Vec<u8> {
+        let mut parts = vec![
+            item(MAXIMUM_LENGTH, &MAXIMUM.to_be_bytes()),
+            item(CLASS_UID, b"2.25.7"),
+        ];
+        let window = |it: &Item| it.kind == ASYNCHRONOUS;
+        let breaks = match asked.map(|it| it.iter().any(window)) {
+            Some(true) => self.breaks(inspect::OPTIONS),
+            Some(false) => self.breaks(inspect::UNASKED),
+            None => false,
+        };
+        if breaks {
+            parts.push(item(ASYNCHRONOUS, &[0, 1, 0, 1]));
+        }
+        if self.breaks(inspect::NAME) {
+            parts.push(item(VERSION_NAME, &[b'A'; 17]));
+        }
+        item(USER_INFORMATION, &parts.concat())
     }
 
     fn answer(&self, stream: &mut TcpStream, request: &Message, open: &Open) -> Result<(), Stop> {
@@ -369,6 +498,13 @@ impl Server {
 
     /// Opens an association with the harness for that.
     fn send_image(&self) {
+        let times = if self.breaks(inspect::RETRIES) { 2 } else { 1 };
+        for _ in 0..times {
+            self.send_image_once();
+        }
+    }
+
+    fn send_image_once(&self) {
         let mut stream = TcpStream::connect(self.harness).unwrap();
         dimse::send_at_once(&stream);
         let Err(Abort(source, reason)) = self.try_send_image(&mut stream) else {
@@ -383,16 +519,30 @@ impl Server {
         let image = self.image.lock().unwrap();
         let class = value(&image.command, 0x0002).unwrap();
         let class = class.strip_suffix(b"\0").unwrap_or(class);
-        let syntaxes = [
-            item(ABSTRACT_SYNTAX, class),
-            item(TRANSFER_SYNTAX, IMPLICIT),
-        ];
-        let fields = [&[0, 1, 0, 0][..], &[b'A'; 32], &[0; 32]].concat();
+        let offer = |id, syntax| {
+            let syntaxes = [item(ABSTRACT_SYNTAX, class), item(TRANSFER_SYNTAX, syntax)];
+            item(OFFERED, &[&[id, 0, 0, 0], &syntaxes.concat()[..]].concat())
+        };
+        let mut offers = vec![offer(1, IMPLICIT), offer(3, EXPLICIT)];
+        if self.breaks(inspect::DEFAULT_SYNTAX) {
+            offers.remove(0);
+        }
+        if self.breaks(inspect::IDS) {
+            offers.push(offer(4, EXPLICIT));
+        }
+        if self.breaks(inspect::LOSSLESS_JPEG) {
+            offers.push(offer(5, b"1.2.840.10008.1.2.4.57"));
+        }
+        let mut titles = [b'A'; 32];
+        if self.breaks(inspect::AE_TITLE) {
+            titles[20] = b'\\';
+        }
+        let fields = [&[0, 1, 0, 0][..], &titles, &[0; 32]].concat();
         let contents = [
             fields,
             item(APPLICATION_CONTEXT, b"1.2.840.10008.3.1.1.1"),
-            item(OFFERED, &[&[1, 0, 0, 0], &syntaxes.concat()[..]].concat()),
-            our_user(),
+            offers.concat(),
+            self.our_user(None),
         ];
         write(stream, &pdu(REQUEST, &contents.concat()))?;
         let answer = self.read(stream)?;
@@ -402,11 +552,37 @@ impl Server {
             _ => return Err(abort_for(2)),
         }
         let (user, _) = self.parts(&answer, ANSWERED)?;
+        let all = items(&answer[ITEMS..]).unwrap();
+        let application = all.iter().find(|it| it.kind == APPLICATION_CONTEXT);
+        if name_of(application.unwrap()) != b"1.2.840.10008.3.1.1.1" {
+            return Err(Abort(0, 0));
+        }
+        let mut answers = all.iter().filter(|it| it.kind == ANSWERED);
+        let ours = answers.find(|it| it.contents[0] == 1 || self.fault == Fault::ByPosition);
+        let is_accepted = ours.is_some_and(|it| {
+            let syntaxes = items(&it.contents[4..]).unwrap();
+            it.contents[2] == 0 && name_of(&syntaxes[0]) == IMPLICIT
+        });
         let maximum = maximum(&user)?;
         if (1..8).contains(&maximum) {
             return Err(Abort(0, 0));
         }
 
+        if (is_accepted || self.fault == Fault::Careless)
+            && let Some(end) = self.store_image(stream, &image, maximum)?
+        {
+            return Ok(end);
+        }
+        self.release(stream)
+    }
+
+    /// Returns something if that ended the association.
+    fn store_image(
+        &self,
+        stream: &mut TcpStream,
+        image: &Message,
+        maximum: u32,
+    ) -> Result<Option<()>, Stop> {
         let mut dataset = image.dataset.clone();
         if self.fault == Fault::Fails {
             *dataset.last_mut().unwrap() ^= 1;
@@ -421,23 +597,29 @@ impl Server {
         if self.breaks(inspect::ONE_CONTEXT) {
             pieces.last_mut().unwrap()[4] = 3;
         }
+        if self.breaks(inspect::ACCEPTED_CONTEXT) {
+            pieces.iter_mut().for_each(|it| it[4] = 3);
+        }
         for piece in pieces {
             self.write_data(stream, &piece)?;
         }
         let open = Open {
             maximum,
-            contexts: vec![1],
+            contexts: vec![1, 3],
         };
         let mut messages = Messages::default();
         loop {
             let received = self.read(stream)?;
             match received[0] {
                 DATA if messages.take(&received, &open, self.fault)?.is_empty() => {}
-                DATA => break,
-                ABORT => return self.end(stream),
+                DATA => return Ok(None),
+                ABORT => return self.end(stream).map(Some),
                 _ => return Err(abort_for(2)),
             }
         }
+    }
+
+    fn release(&self, stream: &mut TcpStream) -> Result<(), Stop> {
         write(stream, &pdu(RELEASE, &[0; 4]))?;
         if self.breaks(inspect::AFTER_RELEASE) {
             self.write_data(stream, &pdv(1, COMMAND, &[0; 4]))?;
@@ -470,14 +652,6 @@ fn write(stream: &mut TcpStream, bytes: &[u8]) -> Result<(), Stop> {
 fn name_of<'a>(item: &Item<'a>) -> &'a [u8] {
     let end = item.contents.iter().rposition(|&byte| byte != 0);
     &item.contents[..end.map_or(0, |end| end + 1)]
-}
-
-fn our_user() -> Vec<u8> {
-    let parts = [
-        item(MAXIMUM_LENGTH, &MAXIMUM.to_be_bytes()),
-        item(CLASS_UID, b"2.25.7"),
-    ];
-    item(USER_INFORMATION, &parts.concat())
 }
 
 /// The item of this kind. Others of it must be the same.
@@ -608,22 +782,45 @@ fn passes_a_pacs_that_keeps_to_the_specification() {
 /// No case is there for nothing.
 #[test]
 fn every_case_can_fail() {
-    let (failing, cases) = run(Fault::Fails);
-    let (careless, _) = run(Fault::Careless);
-    let (deaf, _) = run(Fault::Deaf);
+    let faults = [
+        Fault::Fails,
+        Fault::Careless,
+        Fault::Deaf,
+        Fault::OddTaste,
+        Fault::Basic,
+    ];
+    let runs = thread::scope(|scope| {
+        let runs = faults.map(|fault| scope.spawn(move || run(fault)));
+        runs.map(|it| it.join().unwrap())
+    });
+    let cases = &runs[0].1;
+    let [failing, careless, deaf, odd, basic] =
+        runs.each_ref().map(|(problems, _)| wrong(problems));
     let that = |expected: &[&str]| {
         let cases = cases
             .iter()
             .filter(|it| expected.contains(&it.expected.as_str()));
         BTreeSet::from_iter(cases.map(|it| it.name.clone()))
     };
-    let all = BTreeSet::from_iter(cases.iter().map(|it| it.name.clone()));
-    let works = that(&["works"]);
+    assert!(failing.is_superset(&that(&["works"])));
+    assert!(careless.is_disjoint(&that(&["works", "accepted all contexts"])));
     let just_ends = that(&["closed without a word", "released without an answer"]);
-    // Some others have to do something first, which fails too.
-    assert!(wrong(&failing).is_superset(&works));
-    assert_eq!(wrong(&careless), &(&all - &works) - &just_ends);
-    assert_eq!(wrong(&deaf), just_ends);
+    assert!(deaf.is_subset(&just_ends));
+    let choices = cases.iter().filter(|it| it.expected.contains("with 1.2."));
+    assert!(odd.is_superset(&choices.map(|it| it.name.clone()).collect()));
+    assert_eq!(basic, that(&["accepted all contexts"]));
+
+    let all = BTreeSet::from_iter(cases.iter().map(|it| it.name.clone()));
+    let caught = BTreeSet::from_iter([failing, careless, deaf, odd, basic].into_iter().flatten());
+    let missed = Vec::from_iter(&all - &caught);
+    assert_eq!(missed, [""; 0]);
+}
+
+#[test]
+fn catches_a_pacs_that_goes_by_the_position_of_an_answer() {
+    let wrong = wrong(&run(Fault::ByPosition).0);
+    let expected = "gets the answers to its contexts in another order";
+    assert_eq!(Vec::from_iter(wrong), [expected]);
 }
 
 #[test]
@@ -663,6 +860,8 @@ fn catches_a_pacs_that_takes_only_what_is_usual() {
         "gets 0xFF in the reserved bytes of an answer",
         "gets unknown items, and others in another order",
         "gets a confirmation in pieces of 7 bytes",
+        "every option",
+        "a request without an implementation class UID",
     ];
     let expected = BTreeSet::from(expected.map(str::to_owned));
     assert_eq!(wrong(&run(Fault::Picky).0), expected);
@@ -756,6 +955,10 @@ fn reads_and_writes_real_messages() {
     let messages = inspector.data(reply);
     assert!(inspector.broken.is_empty(), "{:?}", inspector.broken);
     assert_eq!(number(&messages[0].command, 0x0900), Some(0));
+    let mut other_context = reply.clone();
+    other_context[HEADER + 4] = 3;
+    inspector.data(&other_context);
+    assert!(inspector.broken.contains(&inspect::ACCEPTED_CONTEXT));
     let ours = command(&[
         (0x0002, &bytes::uid(uids::VERIFICATION)),
         (0x0100, &[0x30, 0]),

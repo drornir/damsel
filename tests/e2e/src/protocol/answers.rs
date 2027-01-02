@@ -18,7 +18,7 @@ use super::{
     cases::{Ending, OUR_CLASS_UID},
     connection::Connection,
     ending,
-    inspect::{CLOSES, Message},
+    inspect::{CLOSES, Message, RETRIES},
 };
 use crate::{
     TIMEOUT,
@@ -52,6 +52,16 @@ enum How {
     AsksToo,
     /// A piece of a message after it asked for the release.
     LatePiece,
+    /// Another application context.
+    OtherApplication,
+    /// Without an answer to any context.
+    NoResults,
+    /// With a transfer syntax that nobody offered.
+    OtherSyntax,
+    RefusesAll,
+    /// The answers to the contexts in another order.
+    Backwards,
+    NoClassUid,
 }
 
 pub struct Case {
@@ -156,6 +166,62 @@ pub fn cases() -> Vec<Case> {
             ..case("gets a rejection", &["DIMSE-CON-001"], Ending::Closed)
         },
         Case {
+            how: How::Instead(REJECT, &[0, 2, 3, 2]),
+            ..case(
+                "gets a rejection for now",
+                &["DIMSE-NEG-003"],
+                Ending::Closed,
+            )
+        },
+        Case {
+            how: How::OtherApplication,
+            ..case(
+                "gets another application context",
+                &["DIMSE-NEG-004"],
+                Ending::Aborted(0, 0),
+            )
+        },
+        Case {
+            how: How::Backwards,
+            ..case(
+                "gets the answers to its contexts in another order",
+                &["DIMSE-NEG-023"],
+                Ending::Works,
+            )
+        },
+        Case {
+            how: How::NoResults,
+            ..case(
+                "gets no answer to its contexts",
+                &["DIMSE-NEG-024", "DIMSE-NEG-027"],
+                Ending::Released,
+            )
+        },
+        Case {
+            how: How::OtherSyntax,
+            ..case(
+                "gets a transfer syntax that it didn't offer",
+                &["DIMSE-NEG-025", "DIMSE-NEG-027"],
+                Ending::Released,
+            )
+        },
+        Case {
+            how: How::RefusesAll,
+            ..case(
+                "gets all its contexts refused",
+                &["DIMSE-NEG-027"],
+                Ending::Released,
+            )
+        },
+        Case {
+            how: How::NoClassUid,
+            ..case(
+                "gets an answer without an implementation class UID",
+                &["DIMSE-NEG-036"],
+                Ending::Works,
+            )
+        },
+        Case {
             how: How::Instead(ABORT, &[0; 4]),
             ..case(
                 "gets an abort as the answer",
@@ -251,12 +317,16 @@ pub fn try_one(
         };
         let mut connection = Connection::new(stream, case.maximum.unwrap_or(SAFE_MAXIMUM))?;
         let ending = talk(&mut connection, pixels, case).unwrap_or_else(|ending| ending);
-        let broken = connection.inspector.broken.iter().copied().collect();
+        let mut broken = std::mem::take(&mut connection.inspector.broken);
         drop(connection);
         // It may try again, and must not wait for us then.
         while !moving.is_finished() {
-            raw.next(Duration::from_millis(10));
+            let again = raw.next(Duration::from_millis(10));
+            if again.is_some() && matches!(case.how, How::Instead(REJECT, _)) {
+                broken.insert(RETRIES);
+            }
         }
+        let broken = broken.into_iter().collect();
         Ok(Tried { ending, broken })
     })
 }
@@ -288,6 +358,7 @@ fn talk(connection: &mut Connection, pixels: &[u8], case: &Case) -> Result<Endin
     let answer = answer(&request, case).ok_or(Ending::Nonsense)?;
     let times = if matches!(case.how, How::Twice) { 2 } else { 1 };
     connection.send(&answer.repeat(times));
+    connection.inspector.accepted = accepted_ids(&answer);
     let needs_release = matches!(case.how, How::AsksToo | How::LatePiece);
     let mut is_stored = false;
     let mut context = 1;
@@ -370,7 +441,11 @@ fn answer(request: &[u8], case: &Case) -> Option<Vec<u8>> {
     };
     let all = items(request.get(ITEMS..)?)?;
     let application = all.iter().find(|it| it.kind == APPLICATION_CONTEXT)?;
-    let mut parts = vec![part(APPLICATION_CONTEXT, application.contents)];
+    let application = match case.how {
+        How::OtherApplication => uids::VERIFICATION.as_bytes(),
+        _ => application.contents,
+    };
+    let mut answers = Vec::new();
     for offer in all.iter().filter(|it| it.kind == OFFERED) {
         let (fields, syntaxes) = offer.contents.split_first_chunk::<4>()?;
         let implicit = uids::IMPLICIT_VR_LITTLE_ENDIAN.as_bytes();
@@ -379,11 +454,22 @@ fn answer(request: &[u8], case: &Case) -> Option<Vec<u8>> {
             .iter()
             .any(|it| it.kind == TRANSFER_SYNTAX && it.contents.trim_ascii_end() == implicit);
         let has_class = syntaxes.iter().any(|it| it.kind == ABSTRACT_SYNTAX);
-        let result = if is_offered && has_class { 0 } else { 4 };
+        let is_accepted = is_offered && has_class && !matches!(case.how, How::RefusesAll);
+        let result = if is_accepted { 0 } else { 4 };
         let fields = [fields[0], reserved, result, reserved];
-        let syntax = part(TRANSFER_SYNTAX, implicit);
-        parts.push(part(ANSWERED, &[&fields[..], &syntax].concat()));
+        let syntax = match case.how {
+            How::OtherSyntax => b"2.25.99999",
+            _ => implicit,
+        };
+        let syntax = part(TRANSFER_SYNTAX, syntax);
+        answers.push(part(ANSWERED, &[&fields[..], &syntax].concat()));
     }
+    match case.how {
+        How::Backwards => answers.reverse(),
+        How::NoResults => answers.clear(),
+        _ => {}
+    }
+    let mut parts = vec![part(APPLICATION_CONTEXT, application), answers.concat()];
     let mut user = vec![part(CLASS_UID, OUR_CLASS_UID.as_bytes())];
     if let Some(maximum) = case.maximum {
         user.insert(0, part(MAXIMUM_LENGTH, &maximum.to_be_bytes()));
@@ -395,6 +481,7 @@ fn answer(request: &[u8], case: &Case) -> Option<Vec<u8>> {
             parts.push(item(0x60, b"abcd"));
         }
         How::NoUser => user.clear(),
+        How::NoClassUid => drop(user.pop()),
         How::Instead(kind, contents) => return Some(pdu(kind, contents)),
         _ => {}
     }
@@ -412,6 +499,18 @@ fn answer(request: &[u8], case: &Case) -> Option<Vec<u8>> {
     };
     let length = u32::try_from(contents.len()).expect("the answer is short");
     Some(pdu_with(ACCEPT, reserved, length, &contents))
+}
+
+/// The IDs of the contexts that our A-ASSOCIATE-AC accepts. None if it is something else.
+fn accepted_ids(answer: &[u8]) -> Option<Vec<u8>> {
+    let all = items(answer.get(ITEMS..)?)?;
+    let answers = all.iter().filter(|it| it.kind == ANSWERED);
+    let accepted = answers.filter(|it| it.contents.get(2) == Some(&0));
+    Some(
+        accepted
+            .filter_map(|it| it.contents.first().copied())
+            .collect(),
+    )
 }
 
 /// Our answer to a C-STORE.

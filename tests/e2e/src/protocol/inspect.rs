@@ -3,9 +3,10 @@
 use std::collections::BTreeSet;
 
 use super::bytes::{
-    ABORT, ABSTRACT_SYNTAX, ACCEPT, ANSWERED, APPLICATION_CONTEXT, CLASS_UID, COMMAND, DATA,
-    HEADER, ITEMS, Item, LAST, MAXIMUM_LENGTH, OFFERED, REJECT, RELEASE, RELEASED, REQUEST,
-    TRANSFER_SYNTAX, USER_INFORMATION, items, number, pdvs,
+    ABORT, ABSTRACT_SYNTAX, ACCEPT, ANSWERED, APPLICATION_CONTEXT, ASYNCHRONOUS, CLASS_UID,
+    COMMAND, DATA, EXTENDED, HEADER, IDENTITY, IDENTITY_ANSWER, ITEMS, Item, LAST, MAXIMUM_LENGTH,
+    OFFERED, REJECT, RELEASE, RELEASED, REQUEST, ROLES, TRANSFER_SYNTAX, USER_INFORMATION,
+    VERSION_NAME, items, number, pdvs, trimmed,
 };
 
 /// A rule about what one side sends.
@@ -65,12 +66,52 @@ pub const MERGED: Rule = rule(
 pub const EMPTY: Rule = rule("DIMSE-PDU-032", "sent a piece without data");
 pub const CONTROL_BITS: Rule = rule("DIMSE-PDU-034", "set bits 2 to 7 of a control header");
 
-/// It is the only one that `Inspector` doesn't look for.
+/// This one and the next are the only ones that `Inspector` doesn't look for.
 pub const CLOSES: Rule = rule(
     "DIMSE-CON-001",
     "didn't close the connection after we answered its release",
 );
+pub const RETRIES: Rule = rule("DIMSE-NEG-003", "tried again after we rejected it");
 pub const AFTER_RELEASE: Rule = rule("DIMSE-CON-014", "sent data after it asked for a release");
+
+pub const AE_TITLE: Rule = rule("DIMSE-NEG-007", "sent an AE title that isn't allowed");
+pub const ANSWERS: Rule = rule(
+    "DIMSE-NEG-011",
+    "didn't answer each presentation context exactly once",
+);
+pub const CHOICE: Rule = rule(
+    "DIMSE-NEG-012",
+    "accepted a transfer syntax that we didn't offer",
+);
+pub const REFUSED_SYNTAX: Rule = rule(
+    "DIMSE-NEG-014",
+    "refused a context without naming the first transfer syntax of our offer",
+);
+pub const IDS: Rule = rule(
+    "DIMSE-NEG-018",
+    "offered two contexts with the same ID, or one with an even ID",
+);
+pub const DEFAULT_SYNTAX: Rule = rule(
+    "DIMSE-NEG-019",
+    "offered a SOP class without Implicit VR Little Endian",
+);
+pub const LOSSLESS_JPEG: Rule = rule(
+    "DIMSE-NEG-022",
+    "offered a lossless JPEG without the usual one",
+);
+pub const ACCEPTED_CONTEXT: Rule = rule(
+    "DIMSE-NEG-026",
+    "sent a message in a context that was not accepted",
+);
+pub const OPTIONS: Rule = rule(
+    "DIMSE-NEG-032",
+    "answered an option instead of leaving it at its default",
+);
+pub const UNASKED: Rule = rule("DIMSE-NEG-033", "answered an option that we didn't offer");
+pub const NAME: Rule = rule(
+    "DIMSE-NEG-035",
+    "sent an implementation version name that is empty or too long",
+);
 
 #[cfg(test)]
 pub const RULES: &[Rule] = &[
@@ -93,6 +134,18 @@ pub const RULES: &[Rule] = &[
     CONTROL_BITS,
     CLOSES,
     AFTER_RELEASE,
+    RETRIES,
+    AE_TITLE,
+    ANSWERS,
+    CHOICE,
+    REFUSED_SYNTAX,
+    IDS,
+    DEFAULT_SYNTAX,
+    LOSSLESS_JPEG,
+    ACCEPTED_CONTEXT,
+    OPTIONS,
+    UNASKED,
+    NAME,
 ];
 
 /// A command, with its dataset if it has one.
@@ -112,6 +165,43 @@ pub struct Inspector {
     part: Option<(Message, bool)>,
     /// Whether it asked for the release.
     is_leaving: bool,
+    /// The IDs of the accepted contexts, once there is an answer.
+    pub accepted: Option<Vec<u8>>,
+}
+
+/// A presentation context with the names in it.
+struct Context<'a> {
+    id: u8,
+    result: u8,
+    class: Option<&'a [u8]>,
+    syntaxes: Vec<&'a [u8]>,
+}
+
+/// The contexts of an A-ASSOCIATE-RQ or -AC, and the sub-items of its user information. What
+/// can't be read is left out.
+fn contents(pdu: &[u8]) -> (Vec<Context<'_>>, Vec<Item<'_>>) {
+    let all = pdu.get(ITEMS..).and_then(items).unwrap_or_default();
+    let contexts = all
+        .iter()
+        .filter(|it| [OFFERED, ANSWERED].contains(&it.kind));
+    let contexts = contexts.filter_map(|it| {
+        let (fields, parts) = it.contents.split_first_chunk::<4>()?;
+        let parts = items(parts)?;
+        let of = |kind| {
+            let names = parts.iter().filter(move |it| it.kind == kind);
+            names.map(|it| trimmed(it.contents))
+        };
+        Some(Context {
+            id: fields[0],
+            result: fields[2],
+            class: of(ABSTRACT_SYNTAX).next(),
+            syntaxes: of(TRANSFER_SYNTAX).collect(),
+        })
+    });
+    let contexts = contexts.collect();
+    let user = all.iter().find(|it| it.kind == USER_INFORMATION);
+    let user = user.and_then(|it| items(it.contents));
+    (contexts, user.unwrap_or_default())
 }
 
 impl Inspector {
@@ -121,6 +211,7 @@ impl Inspector {
             broken: BTreeSet::new(),
             part: None,
             is_leaving: false,
+            accepted: None,
         }
     }
 
@@ -142,12 +233,14 @@ impl Inspector {
                 self.check(pdu[8..10] == [0; 2] && pdu[42..ITEMS] == [0; 32], RESERVED);
                 self.check(pdu[7] & 1 == 1, VERSION);
                 self.items(&pdu[ITEMS..], OFFERED);
+                self.offer(pdu);
             }
             ACCEPT => {
                 self.check(pdu[8..10] == [0; 2], RESERVED);
                 self.check(pdu[7] & 1 == 1, VERSION);
                 self.check(request.get(10..ITEMS) == Some(&pdu[10..ITEMS]), COPIED);
                 self.items(&pdu[ITEMS..], ANSWERED);
+                self.answer(pdu, request);
             }
             REJECT | RELEASE | RELEASED | ABORT if contents.len() != 4 => self.check(false, LENGTH),
             RELEASE | RELEASED => self.check(contents == [0; 4], RESERVED),
@@ -155,6 +248,68 @@ impl Inspector {
             ABORT => self.check(contents[..2] == [0; 2], RESERVED),
             _ => {}
         }
+    }
+
+    fn offer(&mut self, request: &[u8]) {
+        for title in request[10..42].chunks(16) {
+            let is_allowed = |&byte: &u8| (b' '..=b'~').contains(&byte) && byte != b'\\';
+            let is_empty = title.trim_ascii().is_empty();
+            self.check(!is_empty && title.iter().all(is_allowed), AE_TITLE);
+        }
+        let (contexts, user) = contents(request);
+        let ids = BTreeSet::from_iter(contexts.iter().map(|it| it.id));
+        let are_odd = ids.iter().all(|id| id % 2 == 1);
+        self.check(are_odd && ids.len() == contexts.len(), IDS);
+        for context in &contexts {
+            let offers = |syntax: &str| {
+                let same = contexts.iter().filter(|it| it.class == context.class);
+                let mut syntaxes = same.flat_map(|it| &it.syntaxes);
+                syntaxes.any(|it| *it == syntax.as_bytes())
+            };
+            self.check(offers("1.2.840.10008.1.2"), DEFAULT_SYNTAX);
+            let needs_usual = offers("1.2.840.10008.1.2.4.57");
+            let is_right = !needs_usual || offers("1.2.840.10008.1.2.4.70");
+            self.check(is_right, LOSSLESS_JPEG);
+        }
+        self.name(&user);
+    }
+
+    fn answer(&mut self, answer: &[u8], request: &[u8]) {
+        let (offers, asked) = contents(request);
+        let (answers, user) = contents(answer);
+        // An ID that we sent twice needs one answer.
+        let ids = BTreeSet::from_iter(offers.iter().map(|it| it.id));
+        let answered = BTreeSet::from_iter(answers.iter().map(|it| it.id));
+        self.check(ids == answered && answers.len() == answered.len(), ANSWERS);
+        for answer in &answers {
+            let Some(offer) = offers.iter().find(|it| it.id == answer.id) else {
+                continue;
+            };
+            let syntax = answer.syntaxes.first();
+            if answer.result == 0 {
+                self.check(syntax.is_some_and(|it| offer.syntaxes.contains(it)), CHOICE);
+            } else if let Some(first) = offer.syntaxes.first() {
+                self.check(syntax == Some(first), REFUSED_SYNTAX);
+            }
+        }
+        let accepted = answers.iter().filter(|it| it.result == 0);
+        self.accepted = Some(accepted.map(|it| it.id).collect());
+        for it in &user {
+            let option = match it.kind {
+                IDENTITY_ANSWER => IDENTITY,
+                ASYNCHRONOUS | ROLES | EXTENDED => it.kind,
+                _ => continue,
+            };
+            let was_asked = asked.iter().any(|it| it.kind == option);
+            self.check(false, if was_asked { OPTIONS } else { UNASKED });
+        }
+        self.name(&user);
+    }
+
+    fn name(&mut self, user: &[Item]) {
+        let mut names = user.iter().filter(|it| it.kind == VERSION_NAME);
+        let is_right = names.all(|it| (1..=16).contains(&it.contents.len()));
+        self.check(is_right, NAME);
     }
 
     /// `contexts` is the kind of item that they are in.
@@ -242,6 +397,9 @@ impl Inspector {
             self.check(before != Some(pdv.control & COMMAND), MERGED);
             self.check(complete.is_empty(), ONE_MESSAGE);
             before = Some(pdv.control & COMMAND);
+            let accepted = self.accepted.as_ref();
+            let is_accepted = accepted.is_none_or(|ids| ids.contains(&pdv.context));
+            self.check(is_accepted, ACCEPTED_CONTEXT);
 
             let is_command = pdv.control & COMMAND != 0;
             let (mut message, has_command) = self.part.take().unwrap_or_else(|| {
