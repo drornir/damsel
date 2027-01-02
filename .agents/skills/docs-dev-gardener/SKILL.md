@@ -12,7 +12,7 @@ A wrong page is worse than no page: people and agents act on it. Every agent ten
 `docs/dev/` as it works, not only when asked.
 
 Everything here and in
-[docs/dev/agentic-devdocs.md](../../../docs/dev/agentic-devdocs.md) is a default, not
+[docs/dev/agentic-docs.md](../../../docs/dev/agentic-docs.md) is a default, not
 a law. Suggest it when it fits, then go with the user's call.
 
 ## Tending pages while you work
@@ -36,5 +36,5 @@ a law. Suggest it when it fits, then go with the user's call.
 
 ## Writing or reshaping a page
 
-Read [docs/dev/agentic-devdocs.md](../../../docs/dev/agentic-devdocs.md) first. It
+Read [docs/dev/agentic-docs.md](../../../docs/dev/agentic-docs.md) first. It
 covers what belongs in `docs/dev/`, what makes a page good, and the house rules.
