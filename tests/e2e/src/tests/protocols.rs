@@ -211,25 +211,28 @@ impl Server {
     ) -> Result<(Vec<Item<'a>>, Vec<(u8, Vec<Item<'a>>)>), Stop> {
         let all = items(&pdu[ITEMS..]).ok_or(abort_for(6))?;
         let of = |kind| all.iter().filter(move |it| it.kind == kind);
-        if [APPLICATION_CONTEXT, USER_INFORMATION].map(|it| of(it).count()) != [1, 1]
-            || of(context).count() == 0
-        {
+        if one(&all, APPLICATION_CONTEXT)?.is_none() || of(context).count() == 0 {
             return Err(abort_for(5));
         }
         let mut contexts = Vec::<(u8, Vec<Item>)>::new();
         for it in of(context) {
+            let mut before = of(context).take_while(|other| !std::ptr::eq(*other, it));
+            if before.any(|other| other.contents == it.contents) {
+                continue;
+            }
             let (fields, parts) = it.contents.split_at_checked(4).ok_or(abort_for(6))?;
             let parts = items(parts).ok_or(abort_for(6))?;
             let count = |kind| parts.iter().filter(|it| it.kind == kind).count();
             if count(TRANSFER_SYNTAX) == 0
-                || count(ABSTRACT_SYNTAX) != usize::from(context == OFFERED)
+                || one(&parts, ABSTRACT_SYNTAX)?.is_some() != (context == OFFERED)
                 || contexts.iter().any(|(id, _)| *id == fields[0])
             {
                 return Err(abort_for(5));
             }
             contexts.push((fields[0], parts));
         }
-        let user = items(of(USER_INFORMATION).next().unwrap().contents).ok_or(abort_for(6))?;
+        let user = one(&all, USER_INFORMATION)?.map_or(&[][..], |it| it.contents);
+        let user = items(user).ok_or(abort_for(6))?;
         if self.fault == Fault::Picky {
             let every = || {
                 let inner = contexts.iter().flat_map(|(_, parts)| parts);
@@ -417,14 +420,20 @@ fn our_user() -> Vec<u8> {
     item(USER_INFORMATION, &parts.concat())
 }
 
+/// The item of this kind. Others of it must be the same.
+fn one<'a, 'b>(all: &'a [Item<'b>], kind: u8) -> Result<Option<&'a Item<'b>>, Stop> {
+    let mut all = all.iter().filter(|it| it.kind == kind);
+    let first = all.next();
+    match all.all(|it| Some(it.contents) == first.map(|it| it.contents)) {
+        true => Ok(first),
+        false => Err(abort_for(5)),
+    }
+}
+
 fn maximum(user: &[Item]) -> Result<u32, Stop> {
-    let mut all = user.iter().filter(|it| it.kind == MAXIMUM_LENGTH);
-    let Some(first) = all.next() else {
+    let Some(first) = one(user, MAXIMUM_LENGTH)? else {
         return Ok(MAXIMUM);
     };
-    if all.next().is_some() {
-        return Err(abort_for(5));
-    }
     let length = first.contents.try_into().map_err(|_| abort_for(6))?;
     Ok(u32::from_be_bytes(length))
 }

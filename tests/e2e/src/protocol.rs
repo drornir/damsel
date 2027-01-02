@@ -10,7 +10,7 @@ mod cases;
 mod connection;
 pub mod inspect;
 
-use std::{io, net::TcpStream};
+use std::{io, net::TcpStream, thread, time::Duration};
 
 use dicom_dictionary_std::tags;
 use snafu::{OptionExt, ResultExt};
@@ -42,6 +42,9 @@ struct Tried {
     /// The rules that the PACS broke in what it sent.
     broken: Vec<Rule>,
 }
+
+/// Long enough for the PACS to see that there is only one byte so far.
+const PAUSE: Duration = Duration::from_millis(200);
 
 /// Width and height of the image that the PACS sends us. It needs several PDUs.
 const IMAGE_SIZE: u16 = 64;
@@ -183,7 +186,13 @@ fn try_one(pacs: &Pacs, case: &Case) -> io::Result<Tried> {
 fn talk(connection: &mut Connection, case: &Case) -> Result<Ending, Ending> {
     let send = |connection: &mut Connection, bytes: &[u8]| {
         let length = if case.is_slow { 1 } else { bytes.len() };
-        bytes.chunks(length).for_each(|part| connection.send(part));
+        for (index, part) in bytes.chunks(length).enumerate() {
+            connection.send(part);
+            if case.is_slow && index == 0 {
+                // Otherwise a busy PACS may find all of them there at once.
+                thread::sleep(PAUSE);
+            }
+        }
     };
     connection.request.clone_from(&case.opening);
     send(connection, &case.opening);

@@ -4,7 +4,8 @@ last_updated: 2027-01-02
 
 # DIMSE: open choices
 
-What the standard leaves open, what Damsel does about it, and how real systems behave.
+What the standard leaves open, what Damsel does about it, and how real systems behave. Where the
+standard doesn't decide, or a system breaks it, we go by our [principles](../principles.md).
 Part of the [DICOM network protocol](index.md).
 
 ## Settings
@@ -55,6 +56,8 @@ All are proposed.
 | Situation                                             | What Damsel does                                | Where         |
 | ----------------------------------------------------- | ----------------------------------------------- | ------------- |
 | Unknown item in an A-ASSOCIATE                        | skips it                                        | DIMSE-PDU-005 |
+| Item that should come once comes twice                | goes on if both are the same, else aborts       | DIMSE-PDU-038, DIMSE-PDU-040 |
+| User information is missing                           | goes on without it                              | DIMSE-PDU-039 |
 | Unknown PDU type                                      | aborts                                          | DIMSE-PDU-009 |
 | Unknown element in a command                          | skips it                                        | DIMSE-MSG-007 |
 | Unknown operation                                     | answers 0211, and the association goes on       | DIMSE-MSG-024 |

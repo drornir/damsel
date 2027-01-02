@@ -14,6 +14,8 @@ use crate::pacs::Pacs;
 
 const CONTEXT_NAME: &str = "1.2.840.10008.3.1.1.1";
 const VERIFICATION: &str = "1.2.840.10008.1.1";
+/// The SOP class for storing them.
+const CT_IMAGES: &str = "1.2.840.10008.5.1.4.1.1.2";
 const IMPLICIT: &str = "1.2.840.10008.1.2";
 const EXPLICIT: &str = "1.2.840.10008.1.2.1";
 
@@ -393,14 +395,14 @@ pub fn cases(pacs: &Pacs) -> Vec<Case> {
         ),
         opens(
             "a request with two application contexts",
-            &["DIMSE-PDU-010"],
+            &["DIMSE-PDU-038"],
             &[
                 application.clone(),
                 application.clone(),
                 offered.clone(),
                 information.clone(),
             ],
-            invalid,
+            Works,
         ),
         opens(
             "a request without presentation contexts",
@@ -410,20 +412,20 @@ pub fn cases(pacs: &Pacs) -> Vec<Case> {
         ),
         opens(
             "a request without user information",
-            &["DIMSE-PDU-010"],
+            &["DIMSE-PDU-039"],
             &[application.clone(), offered.clone()],
-            invalid,
+            Works,
         ),
         opens(
             "a request with the user information twice",
-            &["DIMSE-PDU-010"],
+            &["DIMSE-PDU-038"],
             &[
                 application.clone(),
                 offered.clone(),
                 information.clone(),
                 information.clone(),
             ],
-            invalid,
+            Works,
         ),
         with_contexts(
             "a context without an abstract syntax",
@@ -433,7 +435,7 @@ pub fn cases(pacs: &Pacs) -> Vec<Case> {
         ),
         with_contexts(
             "a context with two abstract syntaxes",
-            &["DIMSE-PDU-010"],
+            &["DIMSE-PDU-038"],
             context(
                 1,
                 &[
@@ -442,7 +444,7 @@ pub fn cases(pacs: &Pacs) -> Vec<Case> {
                 ]
                 .concat(),
             ),
-            invalid,
+            Works,
         ),
         with_contexts(
             "a context without a transfer syntax",
@@ -451,13 +453,56 @@ pub fn cases(pacs: &Pacs) -> Vec<Case> {
             invalid,
         ),
         with_contexts(
-            "the same context ID twice",
-            &["DIMSE-PDU-010"],
+            "two different contexts with the same ID",
+            &["DIMSE-PDU-040"],
             [
                 context(1, &verification()),
                 context(1, &names(VERIFICATION.as_bytes(), &[EXPLICIT.as_bytes()])),
             ]
             .concat(),
+            invalid,
+        ),
+        with_contexts(
+            "the same context twice",
+            &["DIMSE-PDU-038"],
+            context(1, &verification()).repeat(2),
+            Works,
+        ),
+        opens(
+            "two different application contexts",
+            &["DIMSE-PDU-040"],
+            &[
+                application.clone(),
+                item(APPLICATION_CONTEXT, VERIFICATION.as_bytes()),
+                offered.clone(),
+                information.clone(),
+            ],
+            invalid,
+        ),
+        opens(
+            "two different user informations",
+            &["DIMSE-PDU-040"],
+            &[
+                application.clone(),
+                offered.clone(),
+                information.clone(),
+                user(&[maximum(OUR_MAXIMUM / 2), class_uid()]),
+            ],
+            invalid,
+        ),
+        with_contexts(
+            "a context with two different abstract syntaxes",
+            &["DIMSE-PDU-040"],
+            context(
+                1,
+                &[verification(), item(ABSTRACT_SYNTAX, CT_IMAGES.as_bytes())].concat(),
+            ),
+            invalid,
+        ),
+        with_user(
+            "two different maximum lengths",
+            &["DIMSE-PDU-040"],
+            user(&[maximum(OUR_MAXIMUM), maximum(OUR_MAXIMUM / 2), class_uid()]),
             invalid,
         ),
         with_user(
@@ -499,9 +544,9 @@ pub fn cases(pacs: &Pacs) -> Vec<Case> {
         ),
         with_user(
             "the maximum length twice",
-            &["DIMSE-PDU-010"],
+            &["DIMSE-PDU-038"],
             user(&[maximum(OUR_MAXIMUM), maximum(OUR_MAXIMUM), class_uid()]),
-            invalid,
+            Works,
         ),
         // Invalid PDUs in the association.
         sends(
