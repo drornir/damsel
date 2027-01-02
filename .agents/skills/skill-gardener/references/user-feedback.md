@@ -9,3 +9,4 @@ what to do, and why.
 - While a skills PR is open, add further skill work to it rather than opening another.
 - Write skills in few words, and don't present one example as the only option.
 - Keep the number of skills low. A few rules, like the GPL ones, are a `docs/dev/` page.
+- Leave a rule out of `AGENTS.md` if something enforces it anyway, such as the protection of main.
