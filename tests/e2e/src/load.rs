@@ -17,15 +17,15 @@ use crate::{
     pacs::Pacs,
     receive::Receiver,
     results::{Load, Speed, Stage},
-    scan::{self, IMAGE_BYTES, Scan},
+    scan::{self, Scan, image_bytes},
     store::store_one,
 };
 
 /// For the reports.
 pub const NOT_TESTED: &[&str] = &[
     "Searches, and images going out, during the load. The scanners only send.",
-    "Load that goes on for hours, and images of other sizes or kinds. All of them are \
-     uncompressed, and equally large.",
+    "Load that goes on for hours, and images of different sizes or kinds at once. All of them \
+     are uncompressed, and equally large.",
 ];
 
 /// What one scanner sent, and what went wrong.
@@ -42,23 +42,24 @@ struct Scanner {
 }
 
 /// Runs once for each number of scanners. They all start at the same time, each with an
-/// association, a patient and `images` images of its own.
+/// association, a patient and `images` images of its own. They are `size` pixels wide and high.
 pub fn run(
     pacs: &Pacs,
     receiver: &Receiver,
     numbers: &[usize],
     images: usize,
+    size: u16,
     output: &mut Output,
 ) -> Result<(), Error> {
-    let Some(rehearsal) = scan::rehearse(pacs, receiver, output)? else {
+    let Some(rehearsal) = scan::rehearse(pacs, receiver, size, output)? else {
         return output.finish();
     };
     let mut scans = vec![rehearsal];
     let mut earlier = 0;
     for &number in numbers {
         output.stage(Stage::Scanners(number));
-        let scanners = send(pacs, number, images);
-        let mut load = measure(&scanners, images);
+        let scanners = send(pacs, number, images, size);
+        let mut load = measure(&scanners, images, size);
         output.say(&load.to_string());
 
         earlier = scans.len();
@@ -106,11 +107,11 @@ pub fn run(
     output.finish()
 }
 
-fn send(pacs: &Pacs, number: usize, images: usize) -> Vec<Scanner> {
+fn send(pacs: &Pacs, number: usize, images: usize, size: u16) -> Vec<Scanner> {
     let start = Barrier::new(number);
     thread::scope(|scope| {
         let scanners: Vec<_> = (0..number)
-            .map(|_| scope.spawn(|| send_one(pacs, images, &start)))
+            .map(|_| scope.spawn(|| send_one(pacs, images, size, &start)))
             .collect();
         scanners
             .into_iter()
@@ -119,8 +120,8 @@ fn send(pacs: &Pacs, number: usize, images: usize) -> Vec<Scanner> {
     })
 }
 
-fn send_one(pacs: &Pacs, images: usize, start: &Barrier) -> Scanner {
-    let mut scan = Scan::new();
+fn send_one(pacs: &Pacs, images: usize, size: u16, start: &Barrier) -> Scanner {
+    let mut scan = Scan::new(size);
     let mut delays = Vec::new();
     let mut refused = Vec::new();
     start.wait();
@@ -152,7 +153,7 @@ fn send_one(pacs: &Pacs, images: usize, start: &Barrier) -> Scanner {
 }
 
 /// Says how fast the PACS confirmed the images, of which each scanner sent so many.
-fn measure(scanners: &[Scanner], images: usize) -> Load {
+fn measure(scanners: &[Scanner], images: usize, size: u16) -> Load {
     let mut delays: Vec<_> = scanners.iter().flat_map(|it| it.delays.clone()).collect();
     delays.sort_unstable();
     let started = scanners.iter().map(|scanner| scanner.started).min();
@@ -161,7 +162,7 @@ fn measure(scanners: &[Scanner], images: usize) -> Load {
     Load {
         scanners: scanners.len(),
         images: scanners.len() * images,
-        image_bytes: IMAGE_BYTES,
+        image_bytes: image_bytes(size),
         confirmed: delays.len(),
         turned_away: 0,
         lost: None,

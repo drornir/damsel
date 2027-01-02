@@ -82,6 +82,7 @@ fn all_passed() -> Vec<results::Check> {
             Settings::Load {
                 scanners: vec![1, 10],
                 images_per_scanner: 20,
+                image_size: 512,
                 listen: listen(),
             },
         ]
@@ -1226,6 +1227,8 @@ fn one_file_is_like_several() {
             let mut results = results_of(vec![check]);
             results.started = results.pacs[0].checks[0].started;
             results.pacs[0].name = name;
+            // Linux doesn't always tell, and then it could be another machine in each file.
+            results.machine.cpu = Some("Some processor".to_owned());
             several.push(results);
         }
     }
@@ -1296,7 +1299,7 @@ fn says_what_was_tested() {
         "<summary>Settings in dcmqrscp.cfg</summary>",
         "MaxAssociations = 100\n",
         "1 (0xB000)",
-        "20 images from each of 1 and 10 scanners, sent to 127.0.0.1:0",
+        "20 images of 512 KiB from each of 1 and 10 scanners, sent to 127.0.0.1:0",
         "Debug build of the harness, which is slow",
     ] {
         assert!(page.contains(part), "{part}\n{page}");

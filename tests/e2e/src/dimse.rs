@@ -86,7 +86,7 @@ pub fn associate_for<T>(
     let options = ClientAssociationOptions::new()
         .calling_ae_title(&pacs.calling_ae)
         .called_ae_title(&pacs.called_ae);
-    let inner = contexts
+    let mut inner = contexts
         .iter()
         .fold(options, |options, &(sop_class, transfer_syntax)| {
             options.with_presentation_context(sop_class, vec![transfer_syntax])
@@ -103,6 +103,7 @@ pub fn associate_for<T>(
                 _ => opening_error(pacs, &format!("{} SOP classes", sop_classes.len()), source),
             }
         })?;
+    send_at_once(inner.inner_stream());
     let mut association = Association {
         channel: Channel::new(pacs, inner),
         message_id: 0,
@@ -120,6 +121,13 @@ pub fn associate_for<T>(
             Err(error)
         }
     }
+}
+
+/// Otherwise the system holds the last part of a message back until the other side has
+/// confirmed the one before, and Linux takes 40 ms for that. The PACS would look slow.
+pub fn send_at_once(stream: &TcpStream) {
+    // If it fails, it is only slower.
+    let _ = stream.set_nodelay(true);
 }
 
 /// What the PACS says about its own software.

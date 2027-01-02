@@ -179,7 +179,7 @@ enum Single {
         #[arg(long, requires = "kill")]
         start: Option<String>,
     },
-    /// Send CT-sized images from many scanners at once, and check that the PACS has every
+    /// Send images from many scanners at once, and check that the PACS has every
     /// image it confirmed
     ///
     /// The speed depends on the machine, and no speed is wrong. Use a release build, as a
@@ -203,9 +203,15 @@ struct Loads {
           value_parser = clap::value_parser!(u16).range(1..))]
     scanners: Vec<u16>,
 
-    /// How many images each scanner sends, of 0.5 MB each
+    /// How many images each scanner sends
     #[arg(long, default_value = "20", value_parser = clap::value_parser!(u16).range(1..))]
     images: u16,
+
+    /// Width and height of the images in pixels, of 2 bytes each. 512 makes 0.5 MB, as in
+    /// most CT images, 4096 makes 34 MB, as in a mammogram, and 16384 makes 0.5 GB. Send
+    /// fewer of those, such as `--scanners 1,4 --images 5`, as the PACS has to keep them all
+    #[arg(long, default_value_t = scan::SIZE, value_parser = clap::value_parser!(u16).range(1..))]
+    size: u16,
 }
 
 /// The checks that store the known set.
@@ -394,9 +400,14 @@ fn settings(command: &Single, options: &Options, private: &Private) -> Settings 
             own_commands: kill.is_some(),
             listen,
         },
-        Single::Load(Loads { scanners, images }) => Settings::Load {
+        Single::Load(Loads {
+            scanners,
+            images,
+            size,
+        }) => Settings::Load {
             scanners: scanners.clone(),
             images_per_scanner: *images,
+            image_size: *size,
             listen,
         },
     }
@@ -457,9 +468,13 @@ fn perform(
             }
             _ => crash::run(pacs, &*listen()?, control, rounds.into(), output),
         },
-        Single::Load(Loads { scanners, images }) => {
+        Single::Load(Loads {
+            scanners,
+            images,
+            size,
+        }) => {
             let numbers: Vec<_> = scanners.into_iter().map(usize::from).collect();
-            load::run(pacs, &*listen()?, &numbers, images.into(), output)
+            load::run(pacs, &*listen()?, &numbers, images.into(), size, output)
         }
     }
 }

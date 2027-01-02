@@ -17,7 +17,7 @@ use snafu::{OptionExt, ResultExt, ensure};
 
 use crate::{
     TIMEOUT, charset,
-    dimse::{Channel, Command, association_error, number},
+    dimse::{Channel, Command, association_error, number, send_at_once},
     error::{Error, ListenSnafu, ProtocolSnafu},
     pacs::Pacs,
 };
@@ -123,6 +123,7 @@ impl Receiver {
                 if socket.set_nonblocking(false).is_err() {
                     continue;
                 }
+                send_at_once(&socket);
                 accepted.connected();
                 let (pacs, shared) = (pacs.clone(), accepted.clone());
                 thread::spawn(move || serve(&pacs, socket, &shared));

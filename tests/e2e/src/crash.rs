@@ -78,14 +78,14 @@ pub fn run(
     rounds: usize,
     output: &mut Output,
 ) -> Result<(), Error> {
-    let Some(rehearsal) = scan::rehearse(pacs, receiver, output)? else {
+    let Some(rehearsal) = scan::rehearse(pacs, receiver, scan::SIZE, output)? else {
         return output.finish();
     };
     let mut scans = vec![rehearsal];
     for round in 1..=rounds {
         output.stage(Stage::Round(round));
         let moment = Moment::of(round);
-        let mut scan = Scan::new();
+        let mut scan = Scan::new(scan::SIZE);
         let mut wrong = Vec::new();
         let sent = send_until_killed(pacs, control, &moment, &mut scan, &mut wrong);
         output.sent_scan(&scan);
@@ -144,7 +144,7 @@ pub fn run(
     // Every restart but the last is followed by a round, which shows that the PACS still
     // takes new images.
     output.stage(Stage::Recheck);
-    scans.push(scan::send_few(pacs, output)?);
+    scans.push(scan::send_few(pacs, scan::SIZE, output)?);
     output.say("checking all images again");
     scan::check(pacs, receiver, &mut scans, Vec::new(), output)?;
     output.say(&format!("{rounds} crashes: {}", output.total));

@@ -17,6 +17,7 @@ use super::{
 use crate::{
     Args, NOT_TESTED, crash, load,
     results::{Check, Harness, Load, Machine, Settings},
+    scan::image_bytes,
 };
 
 /// How many values to show of what varies in a group: at once, and after opening the rest.
@@ -679,11 +680,13 @@ fn describe(settings: &Settings) -> String {
         Settings::Load {
             scanners,
             images_per_scanner,
+            image_size,
             listen,
         } => {
             let scanners = Vec::from_iter(scanners.iter().map(u16::to_string));
             format!(
-                "{images_per_scanner} images from each of {} scanners, sent to {listen}",
+                "{images_per_scanner} images of {} from each of {} scanners, sent to {listen}",
+                bytes(image_bytes(*image_size) as u64),
                 and(&scanners)
             )
         }

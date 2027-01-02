@@ -47,6 +47,17 @@ run = [
 [tasks.test]
 run = "cargo test --workspace --locked"
 
+# Not part of `check`, because it takes minutes the first time. What it builds stays in the two
+# volumes.
+[tasks.test-linux]
+description = "Run the tests on Linux, in Docker"
+run = """
+docker run --rm --init --name damsel-test-linux -w /damsel -v "$PWD":/damsel:ro \
+    -v damsel-linux-cargo:/usr/local/cargo/registry \
+    -v damsel-linux-target:/target -e CARGO_TARGET_DIR=/target \
+    "rust:$(sed -n 's/^channel = "\\(.*\\)"/\\1/p' rust-toolchain.toml)" \
+    cargo test --workspace --locked"""
+
 [tasks.deny]
 run = "cargo deny --locked check"
 

@@ -118,8 +118,15 @@ pub enum Settings {
     Load {
         scanners: Vec<u16>,
         images_per_scanner: u16,
+        /// Width and height in pixels. Files from before this was an option don't have it.
+        #[serde(default = "ct_size")]
+        image_size: u16,
         listen: Text,
     },
+}
+
+fn ct_size() -> u16 {
+    512
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
