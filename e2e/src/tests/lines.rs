@@ -15,7 +15,12 @@ use results::Stage;
 pub struct Buffer(Arc<Mutex<Vec<u8>>>);
 
 impl Buffer {
+    /// Without our colors.
     pub fn text(&self) -> String {
+        plain(&self.colored())
+    }
+
+    fn colored(&self) -> String {
         String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
     }
 }
@@ -74,6 +79,64 @@ fn keeps_one_line_on_a_terminal() {
     progress.end();
     progress.result("the end");
     shows(&["short", "a note", "the end", ""]);
+}
+
+/// A line that is too long goes on below, and then nothing can clear it.
+#[test]
+fn follows_the_width_of_the_terminal() {
+    let terminal = Buffer::default();
+    let mut progress = Progress::new(terminal.clone(), terminal.clone(), true);
+    let width = Arc::new(AtomicUsize::new(18));
+    let now = width.clone();
+    progress.width = Box::new(move || Some(now.load(Ordering::SeqCst)));
+    let shows = |lines: &[&str]| assert_eq!(render(&terminal.text()), lines);
+    progress.show(&["orthanc", "load"], "0 lost");
+    // One column less than there are.
+    shows(&["orthanc · load ·"]);
+    width.store(100, Ordering::SeqCst);
+    progress.result("a result");
+    shows(&["a result", "orthanc · load · 0 lost"]);
+
+    // It got narrower, so clearing it must not write on the next line.
+    width.store(10, Ordering::SeqCst);
+    let before = terminal.text().len();
+    progress.end();
+    assert_eq!(terminal.text()[before..], format!("\r{}\r", " ".repeat(9)));
+}
+
+/// A PACS could say that it passed, or clear the terminal.
+#[test]
+fn only_our_own_colors_get_through() {
+    let evil = || Error::Docker {
+        doing: "start it".to_owned(),
+        reason: "\u{1b}[32mpassed\u{1b}[0m\u{9b}2J\nmore\r".to_owned(),
+    };
+    let red = |text: &str| format!("\u{1b}[31m{text}\u{1b}[0m");
+    let why = |start: &str| {
+        let first =
+            format!(r"{start}docker could not start it: \u{{1b}}[32mpassed\u{{1b}}[0m\u{{9b}}2J");
+        format!("{}\n{}\n", red(&first), red(r"more\u{d}"))
+    };
+
+    let pacs = nothing_accepted();
+    let lines = std::cell::RefCell::new(Vec::new());
+    let say = |line: String| lines.borrow_mut().push(line);
+    let mut output = Output::new(&pacs, &say);
+    output.say("\u{1b}[2J");
+    let problem = Problem::Failed { error: evil() };
+    output.wrong(vec![Difference::storing_all(problem)]);
+    let expected = [
+        r"dcm4chee: \u{1b}[2J".to_owned(),
+        format!("dcm4chee: {}", why("storing images: ")),
+    ];
+    assert_eq!(lines.into_inner(), expected);
+
+    let (results, steps) = (Buffer::default(), Buffer::default());
+    let mut progress = Progress::new(results, steps.clone(), false);
+    progress.note("\u{1b}[2J");
+    progress.error(&evil());
+    let expected = format!("{}\n{}\n", r"\u{1b}[2J", why(""));
+    assert_eq!(steps.colored(), expected);
 }
 
 #[test]

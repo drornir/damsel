@@ -9,6 +9,7 @@
 
 mod all;
 mod charset;
+mod color;
 mod compare;
 mod control;
 mod crash;
@@ -35,18 +36,24 @@ mod store;
 mod tests;
 
 use std::{
+    env,
     ffi::OsString,
+    io::Write,
+    panic,
     path::{Path, PathBuf},
+    process::ExitCode,
     rc::Rc,
     time::Duration,
 };
 
 use clap::{
-    CommandFactory, FromArgMatches, Parser, Subcommand, error::ErrorKind, parser::ValueSource,
+    ColorChoice, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum, error::ErrorKind,
+    parser::ValueSource,
 };
 use jiff::Timestamp;
 use uuid::Uuid;
 
+use color::{BAD, Colors, paint};
 use compare::{Difference, Problem};
 use control::{Commands, Compose, Control};
 use error::Error;
@@ -101,6 +108,11 @@ struct Args {
     /// e2e/results]
     #[arg(long, global = true)]
     results: Option<PathBuf>,
+
+    /// Whether to color the output. `auto` does on a terminal, unless the environment has
+    /// NO_COLOR or TERM=dumb. CLICOLOR_FORCE makes it do so everywhere
+    #[arg(long, global = true, value_name = "WHEN", default_value = "auto")]
+    color: ColorChoice,
 
     #[command(subcommand)]
     command: Command,
@@ -206,10 +218,45 @@ enum Check {
     Move,
 }
 
-#[snafu::report]
-fn main() -> Result<(), Error> {
-    let args = parse(std::env::args_os()).unwrap_or_else(|error| error.exit());
-    execute(args, &|line| println!("{line}"))
+fn main() -> ExitCode {
+    let args = Vec::from_iter(env::args_os());
+    let colors = Colors::new(asked_color(&args));
+    panic::set_hook(Box::new(move |panic| {
+        let _ = writeln!(colors.stderr(), "{}", color::describe_panic(panic));
+    }));
+    let args = match parse(args) {
+        Ok(args) => args,
+        // Also if it asks for help.
+        Err(error) => {
+            let text = error.render().ansi().to_string();
+            let _ = match error.use_stderr() {
+                true => write!(colors.stderr(), "{text}"),
+                false => write!(colors.stdout(), "{text}"),
+            };
+            return ExitCode::from(u8::try_from(error.exit_code()).unwrap_or(1));
+        }
+    };
+    let say = |line| writeln!(colors.stdout(), "{line}").expect("the output should take a line");
+    match execute(args, &say) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            let error = format!("Error: {}", snafu::Report::from_error(error));
+            let _ = writeln!(colors.stderr(), "{}", paint(BAD, &error));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// What `--color` says, also if the rest of the command line makes no sense.
+fn asked_color(args: &[OsString]) -> ColorChoice {
+    let args = Vec::from_iter(args.iter().filter_map(|arg| arg.to_str()));
+    let value = |index: usize| match args[index] {
+        "--color" => args.get(index + 1).copied(),
+        arg => arg.strip_prefix("--color="),
+    };
+    let value = (0..args.len()).find_map(value);
+    let choice = value.and_then(|value| ColorChoice::from_str(value, false).ok());
+    choice.unwrap_or_default()
 }
 
 /// Checks what clap can't: that a check has a PACS, and that no option is given that is for
@@ -228,7 +275,7 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, clap::Error> 
         Command::Single(_) => (|_| false, ""),
         // It only reads files.
         Command::Report(_) => (
-            |id| !["help", "version"].contains(&id),
+            |id| !["help", "version", "color"].contains(&id),
             "is for a check, not for a report",
         ),
     };
@@ -251,11 +298,12 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, clap::Error> 
     Err(command.error(kind, message))
 }
 
-/// `say` gets every line of the output, except for `all`.
+/// `say` gets every line of the output, except for `all`. They have our color codes.
 fn execute(args: Args, say: &dyn Fn(String)) -> Result<(), Error> {
+    let colors = Colors::new(args.color);
     let command = match args.command {
         Command::All(how) => {
-            return all::execute(&args.pacs, &how, &args.options, args.results);
+            return all::execute(&args.pacs, &how, &args.options, args.results, colors);
         }
         Command::Single(command) => command,
         Command::Report(args) => return report::run(&args, say),
@@ -297,7 +345,8 @@ fn execute(args: Args, say: &dyn Fn(String)) -> Result<(), Error> {
     }
     match (result, saved) {
         (Err(error), Err(not_saved)) => {
-            eprintln!("{}", snafu::Report::from_error(not_saved));
+            let not_saved = snafu::Report::from_error(not_saved).to_string();
+            let _ = writeln!(colors.stderr(), "{}", paint(BAD, &not_saved));
             Err(error)
         }
         (result, saved) => result.and(saved),

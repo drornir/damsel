@@ -1,8 +1,18 @@
 //! Says what is going on, without getting in the way of the results.
 
-use std::io::{self, IsTerminal, Write};
+use std::{
+    io::{self, IsTerminal, Write},
+    os::fd::AsFd,
+};
 
-use crate::results::{Settings, Stage};
+use rustix::termios::tcgetwinsize;
+use snafu::Report;
+
+use crate::{
+    color::{BAD, Colors, LESS, PLAIN, paint},
+    error::Error,
+    results::{Settings, Stage},
+};
 
 /// How far a check is.
 #[derive(Debug, Default)]
@@ -46,8 +56,12 @@ pub struct Progress {
     progress: Box<dyn Write + Send>,
     /// Whether the progress is a single line that changes. Otherwise every step is a line.
     is_live: bool,
+    /// How many columns the terminal has, if anyone knows.
+    pub width: Box<dyn Fn() -> Option<usize> + Send>,
     /// What the live line says.
     line: String,
+    /// How many characters of it are on the terminal.
+    drawn: usize,
     step: String,
 }
 
@@ -63,13 +77,19 @@ impl Progress {
             results: Box::new(results),
             progress: Box::new(progress),
             is_live,
+            width: Box::new(|| None),
             line: String::new(),
+            drawn: 0,
             step: String::new(),
         }
     }
 
-    pub fn standard() -> Self {
-        Self::new(io::stdout(), io::stderr(), io::stderr().is_terminal())
+    pub fn standard(colors: Colors) -> Self {
+        let is_live = io::stderr().is_terminal();
+        Self {
+            width: Box::new(|| columns(io::stderr())),
+            ..Self::new(colors.stdout(), colors.stderr(), is_live)
+        }
     }
 
     /// Joins the parts that aren't empty. Without a live line, this says nothing if only
@@ -86,12 +106,12 @@ impl Progress {
             self.line = line;
             self.draw();
         } else if step != self.step {
-            let _ = writeln!(self.progress, "{line}");
+            let _ = writeln!(self.progress, "{}", paint(LESS, &line));
         }
         self.step = step;
     }
 
-    /// A line for the results.
+    /// A line for the results, as `paint` made it.
     pub fn result(&mut self, line: &str) {
         self.clear();
         let _ = writeln!(self.results, "{line}");
@@ -101,6 +121,14 @@ impl Progress {
 
     /// Something else that should stay on the terminal.
     pub fn note(&mut self, line: &str) {
+        self.add(&paint(PLAIN, line));
+    }
+
+    pub fn error(&mut self, error: &Error) {
+        self.add(&paint(BAD, &Report::from_error(error).to_string()));
+    }
+
+    fn add(&mut self, line: &str) {
         self.clear();
         let _ = writeln!(self.progress, "{line}");
         self.draw();
@@ -122,14 +150,28 @@ impl Progress {
     /// Leaves the cursor at the start of an empty line.
     fn clear(&mut self) {
         if !self.line.is_empty() {
-            let spaces = " ".repeat(self.line.chars().count());
+            let spaces = " ".repeat(self.drawn.min(self.room()));
             let _ = write!(self.progress, "\r{spaces}\r");
             let _ = self.progress.flush();
         }
     }
 
     fn draw(&mut self) {
-        let _ = write!(self.progress, "{}", self.line);
+        let line = String::from_iter(self.line.chars().take(self.room()));
+        self.drawn = line.chars().count();
+        let _ = write!(self.progress, "{}", paint(LESS, &line));
         let _ = self.progress.flush();
     }
+
+    /// How long the live line can be. Nothing can clear a line that went on below. The last
+    /// column stays free, because some terminals go on below as soon as it is full.
+    fn room(&self) -> usize {
+        (self.width)().map_or(usize::MAX, |width| width.saturating_sub(1))
+    }
+}
+
+/// A terminal that doesn't know its width says 0.
+fn columns(terminal: impl AsFd) -> Option<usize> {
+    let size = tcgetwinsize(terminal).ok()?;
+    (size.ws_col > 0).then_some(size.ws_col.into())
 }

@@ -444,7 +444,7 @@ fn groups_what_differs_in_numbers() {
     ];
     let pacs = pacs(String::new());
     let lines = std::cell::RefCell::new(Vec::new());
-    let say = |line| lines.borrow_mut().push(line);
+    let say = |line: String| lines.borrow_mut().push(plain(&line));
     let mut output = Output::new(&pacs, &say);
     output.stage(Stage::Scanners(2));
     let problems = messages.map(|message| Problem::NothingConfirmed { message });
