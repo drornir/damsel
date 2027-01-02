@@ -2,7 +2,7 @@
 last_updated: 2027-01-02
 ---
 
-# Agentic docs
+# Writing dev docs
 
 `docs/dev/` holds what we write for ourselves, the people and agents building
 Damsel. Agents do most of the upkeep, as part of normal work.
