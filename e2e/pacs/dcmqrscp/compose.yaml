@@ -1,0 +1,27 @@
+# dcmqrscp, DCMTK's small image archive, as a PACS for the harness to test.
+# From this directory:
+#   docker compose up -d --wait   start, and wait until it takes images
+#   docker compose down -v        stop and delete everything
+#
+# Known bug: it loses images it has confirmed when several senders connect within
+# the same second, because it can give two images the same file name.
+name: damsel-dcmqrscp
+
+services:
+  dcmqrscp:
+    build: .
+    init: true # dcmqrscp ignores SIGTERM when it is PID 1
+    ports:
+      - 127.0.0.1:11113:11113 # DICOM, AE title DCMQRSCP
+    volumes:
+      - ./dcmqrscp.cfg:/etc/dcmtk/dcmqrscp.cfg:ro
+      - db:/var/lib/dcmtk/db # the index and the stored images
+    healthcheck:
+      # echoscu exits 0 even when the echo fails, so check the result. The echo
+      # also fails if dcmqrscp can't open its storage area.
+      test: echoscu -v -aec DCMQRSCP localhost 11113 2>&1 | grep -q 'Echo Response (Success)'
+      start_period: 1m
+      start_interval: 1s
+
+volumes:
+  db:
