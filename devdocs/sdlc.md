@@ -15,6 +15,9 @@ last_updated: 2027-01-02
 
 All of it is temporary: it matters until the work is done, then it is history.
 
+When the plan changes midway, update the issue description so it stays the current
+plan, and leave a comment saying what changed and why.
+
 ## Build in pull requests
 
 Take an issue that nothing blocks. Changes go through a pull request
