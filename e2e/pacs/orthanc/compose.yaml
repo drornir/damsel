@@ -9,6 +9,9 @@ services:
     environment:
       ORTHANC__AUTHENTICATION_ENABLED: "false"
       DICOM_WEB_PLUGIN_ENABLED: "true"
+      # The default is Latin1, which drops Hebrew and Japanese characters from C-FIND
+      # answers. We give every PACS the settings that suit it best.
+      ORTHANC__DEFAULT_ENCODING: Utf8
       # Anyone may send, but only the AE titles listed here may C-FIND and C-MOVE.
       # SELF is for the healthcheck.
       ORTHANC__DICOM_MODALITIES: >-
