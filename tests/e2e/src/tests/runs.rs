@@ -221,6 +221,7 @@ impl Ran {
     }
 }
 
+/// All but `protocol`, which needs a PACS that can do more than these. `protocols.rs` has one.
 const CHECKS: [&str; 5] = ["store", "find", "move", "crash", "load"];
 
 /// For when it doesn't matter which checks run. `find` and `move` make hundreds of
@@ -350,11 +351,14 @@ fn checks_every_pacs() {
         .iter()
         .rposition(|line| line.ends_with(" s"))
         .unwrap();
-    let summary = ["", "          store   find    move    crash   load"];
+    let summary = [
+        "",
+        "          store   find    move    crash   load    protocol",
+    ];
     assert_eq!(ran.lines[after + 1..][..2], summary);
     for (name, line) in ALL.iter().zip(&ran.lines[after + 3..]) {
         let passed = ["passed"; 5].join("  ");
-        assert_eq!(*line, format!("{:8}  {passed}", name.to_string()));
+        assert_eq!(*line, format!("{:8}  {passed}  not run", name.to_string()));
     }
 
     let steps = [

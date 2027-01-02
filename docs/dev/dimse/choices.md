@@ -81,16 +81,21 @@ All are proposed.
 ## How real systems behave
 
 Seen by our harness in [`tests/e2e/`](../../../tests/e2e) with dcm4chee, Orthanc and DCMTK's `dcmqrscp`,
-or while writing this spec with DCMTK 3.7.0. Damsel must be able to work with all of it.
+or while writing this spec with DCMTK 3.7.0. Damsel must be able to work with all of it. What each
+does with every forbidden PDU is in
+[accepted.rs](../../../tests/e2e/src/protocol/accepted.rs), where it isn't what we do.
 
 | System | What it does |
 | --- | --- |
 | dcm4chee | Leaves out counts that are 0 in C-MOVE answers, though they are required |
 | dcm4chee | Now and then counts an image both as completed and as remaining in a pending C-MOVE answer |
+| dcm4chee | Splits messages into pieces of odd length, and takes a P-DATA-TF over its own maximum length |
 | Orthanc | Ends a C-MOVE that matches nothing with a failure. dcm4chee and `dcmqrscp` say success |
 | `dcmqrscp` | Answers a search with unsupported optional keys with FF00, where FF01 is due |
 | `dcmqrscp` | Takes 16 associations at once by default |
 | `dcmqrscp` | Closes the connection right after an A-ASSOCIATE-RJ, instead of waiting for the other side |
+| DCMTK | Aborts when it gets a piece of odd length |
+| All three | Close the connection or stay silent after an invalid request, where an A-ABORT is due |
 | DCMTK | Sends `0xFF` in byte 6 of each offered presentation context, which is reserved |
 | DCMTK | The requester of a release closes the connection, as in the [table](../../../tests/tla/dimse/state_machine.qnt) |
 | Docker Desktop | Drops some later connections to a container if the side that answers the release closes first |

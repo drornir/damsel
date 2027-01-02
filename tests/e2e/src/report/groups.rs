@@ -125,7 +125,8 @@ fn is_about_content(kind: Kind) -> bool {
         | Kind::WrongValue
         | Kind::WrongContent
         | Kind::MissingAttribute
-        | Kind::AddedAttribute => true,
+        | Kind::AddedAttribute
+        | Kind::BrokenRule => true,
         Kind::NothingConfirmed
         | Kind::BrokeOff
         | Kind::QueryFailed
@@ -135,7 +136,8 @@ fn is_about_content(kind: Kind) -> bool {
         | Kind::Repeated
         | Kind::WrongCounts
         | Kind::LeftOut
-        | Kind::NeverConnected => false,
+        | Kind::NeverConnected
+        | Kind::WrongEnding => false,
     }
 }
 
@@ -177,7 +179,9 @@ fn way(problem: &Problem) -> Way {
         | Kind::WrongContent
         | Kind::WrongCounts
         | Kind::LeftOut
-        | Kind::NeverConnected => says(),
+        | Kind::NeverConnected
+        | Kind::BrokenRule
+        | Kind::WrongEnding => says(),
     }
 }
 
@@ -233,6 +237,11 @@ impl Group<'_> {
             (Kind::NeverConnected, _) => {
                 format!("Never connected to us to send images when {doing}")
             }
+            (Kind::WrongEnding, _) => format!("Did something else when {doing}"),
+            (Kind::BrokenRule, Way::Says(rule)) => {
+                format!("Broke a rule for what it sends{rule}")
+            }
+            (Kind::BrokenRule, _) => "Broke a rule for what it sends".to_owned(),
         }
     }
 
@@ -366,6 +375,7 @@ fn action(action: Action) -> &'static str {
         Action::Storing => "storing",
         Action::Finding => "finding",
         Action::Moving => "moving",
+        Action::Trying => "trying",
     }
 }
 

@@ -1,0 +1,656 @@
+//! A PACS that keeps to `docs/dev/dimse/pdus.md`, byte by byte, or breaks it on purpose.
+
+use std::{
+    collections::BTreeSet,
+    io::{Read, Write},
+    net::{Shutdown, SocketAddr},
+    sync::Mutex,
+};
+
+use super::*;
+use protocol::{
+    Rule,
+    bytes::{self, number, *},
+    inspect::{self, Inspector, Message},
+};
+
+const MAXIMUM: u32 = 16_384;
+/// For all PDUs but P-DATA-TFs.
+const LIMIT: u32 = 1 << 20;
+const IMPLICIT: &[u8] = b"1.2.840.10008.1.2";
+
+#[derive(Clone, Copy, PartialEq)]
+enum Fault {
+    Nothing,
+    /// Answers every request with a failure, and sends wrong images.
+    Fails,
+    /// Never says that something is wrong. It closes, or goes on.
+    Careless,
+    /// Takes only what it would send itself.
+    Picky,
+    /// Takes what one read returns for a whole PDU.
+    ReadsOnce,
+    Breaks(Rule),
+}
+
+struct Server {
+    fault: Fault,
+    harness: SocketAddr,
+    /// The last one.
+    image: Mutex<Message>,
+}
+
+/// How a side ends the association because of the other.
+enum Stop {
+    Abort(u8, u8),
+    Reject(u8, u8, u8),
+    /// The other side is gone.
+    Gone,
+}
+
+use Stop::{Abort, Gone, Reject};
+
+/// What the other side announced, and the contexts that we use with it.
+struct Open {
+    maximum: u32,
+    contexts: Vec<u8>,
+}
+
+fn abort_for(reason: u8) -> Stop {
+    Abort(2, reason)
+}
+
+impl Server {
+    fn breaks(&self, rule: Rule) -> bool {
+        self.fault == Fault::Breaks(rule)
+    }
+
+    /// Reads a PDU of these types. Any other is unexpected.
+    fn read(&self, stream: &mut TcpStream) -> Result<Vec<u8>, Stop> {
+        let mut pdu = vec![0; HEADER];
+        if self.fault == Fault::ReadsOnce {
+            pdu.resize(1 << 16, 0);
+            let length = stream.read(&mut pdu).map_err(|_| Gone)?;
+            pdu.truncate(length);
+            let is_whole = length >= HEADER && pdu[2..HEADER] == size(length - HEADER);
+            return if is_whole { Ok(pdu) } else { Err(Gone) };
+        }
+        stream.read_exact(&mut pdu).map_err(|_| Gone)?;
+        let length = u32::from_be_bytes(pdu[2..HEADER].try_into().unwrap());
+        let is_possible = match pdu[0] {
+            REQUEST | ACCEPT => (68..=LIMIT).contains(&length),
+            DATA => (6..=MAXIMUM).contains(&length),
+            REJECT | RELEASE | RELEASED | ABORT => length == 4,
+            _ => return Err(abort_for(1)),
+        };
+        if !is_possible {
+            return Err(abort_for(6));
+        }
+        pdu.resize(HEADER + usize::try_from(length).unwrap(), 0);
+        stream.read_exact(&mut pdu[HEADER..]).map_err(|_| Gone)?;
+        Ok(pdu)
+    }
+
+    fn serve(&self, mut stream: TcpStream) {
+        dimse::send_at_once(&stream);
+        let Err(stop) = self.talk(&mut stream) else {
+            return;
+        };
+        let last = match stop {
+            _ if self.fault == Fault::Careless => return,
+            Abort(source, reason) => pdu(ABORT, &[0, 0, source, reason]),
+            Reject(result, source, reason) => pdu(REJECT, &[0, result, source, reason]),
+            Gone => return,
+        };
+        let _ = stream.write_all(&last);
+        // To close with bytes that nobody has read would drop what we sent.
+        let _ = stream.shutdown(Shutdown::Write);
+        let _ = stream.set_read_timeout(Some(TIMEOUT));
+        let _ = std::io::copy(&mut stream, &mut std::io::sink());
+    }
+
+    fn talk(&self, stream: &mut TcpStream) -> Result<(), Stop> {
+        // Before the association, the state table has the same answer to everything wrong.
+        let before = |stop| match stop {
+            Abort(..) => Abort(0, 0),
+            stop => stop,
+        };
+        let request = self.read(stream).map_err(before)?;
+        if request[0] != REQUEST {
+            return Err(Abort(0, 0));
+        }
+        let (open, answer) = self.open(&request).map_err(before)?;
+        write(stream, &answer)?;
+        let mut messages = Messages::default();
+        loop {
+            let received = self.read(stream)?;
+            match received[0] {
+                DATA => {
+                    for message in messages.take(&received, &open, self.fault)? {
+                        self.answer(stream, &message, &open)?;
+                    }
+                }
+                RELEASE => {
+                    if self.fault == Fault::Picky && received[1] != 0 {
+                        return Err(Gone);
+                    }
+                    let length = if self.breaks(inspect::LENGTH) { 5 } else { 4 };
+                    return write(stream, &pdu(RELEASED, &vec![0; length]));
+                }
+                _ => return Err(abort_for(2)),
+            }
+        }
+    }
+
+    /// Our A-ASSOCIATE-AC.
+    fn open(&self, request: &[u8]) -> Result<(Open, Vec<u8>), Stop> {
+        let (user, contexts) = self.parts(request, OFFERED)?;
+        let all = items(&request[ITEMS..]).unwrap();
+        let name = all.iter().find(|it| it.kind == APPLICATION_CONTEXT);
+        if name_of(name.unwrap()) != b"1.2.840.10008.3.1.1.1" {
+            return Err(Reject(1, 1, 2));
+        }
+        let maximum = maximum(&user)?;
+        if (1..8).contains(&maximum) {
+            return Err(Reject(1, 1, 1));
+        }
+        let mut accepted = Vec::new();
+        let mut answers = Vec::new();
+        for (id, parts) in contexts {
+            let of = |kind| parts.iter().filter(move |it| it.kind == kind);
+            let class = name_of(of(ABSTRACT_SYNTAX).next().unwrap());
+            let result = match () {
+                () if self.fault == Fault::Careless => 0,
+                // No SOP class has a space in it.
+                () if class.contains(&b' ') => 3,
+                () if !of(TRANSFER_SYNTAX).any(|it| name_of(it) == IMPLICIT) => 4,
+                () => 0,
+            };
+            if result == 0 {
+                accepted.push(id);
+            }
+            let mut syntax = item(TRANSFER_SYNTAX, IMPLICIT);
+            if self.breaks(inspect::UID_PADDING) {
+                syntax = item(TRANSFER_SYNTAX, &uid("1.2.840.10008.1.2"));
+            }
+            if self.breaks(inspect::LENGTHS) {
+                syntax = item_with(TRANSFER_SYNTAX, 0, 99, IMPLICIT);
+            }
+            answers.push(item(ANSWERED, &[&[id, 0, result, 0], &syntax[..]].concat()));
+        }
+        let mut parts = vec![
+            item(APPLICATION_CONTEXT, b"1.2.840.10008.3.1.1.1"),
+            answers.concat(),
+            our_user(),
+        ];
+        if self.breaks(inspect::ITEM_COUNT) {
+            parts.remove(0);
+        }
+        if self.breaks(inspect::ORDER) {
+            parts.reverse();
+        }
+        let mut copied = request[10..ITEMS].to_vec();
+        if self.breaks(inspect::COPIED) {
+            copied[40..].fill(0);
+        }
+        let version = if self.breaks(inspect::VERSION) { 2 } else { 1 };
+        let contents = [&[0, version, 0, 0], &copied[..], &parts.concat()].concat();
+        let open = Open {
+            maximum,
+            contexts: accepted,
+        };
+        Ok((open, pdu(ACCEPT, &contents)))
+    }
+
+    /// The items of the user information, and those of each context with its ID.
+    #[expect(clippy::type_complexity, reason = "it is only for here")]
+    fn parts<'a>(
+        &self,
+        pdu: &'a [u8],
+        context: u8,
+    ) -> Result<(Vec<Item<'a>>, Vec<(u8, Vec<Item<'a>>)>), Stop> {
+        let all = items(&pdu[ITEMS..]).ok_or(abort_for(6))?;
+        let of = |kind| all.iter().filter(move |it| it.kind == kind);
+        if [APPLICATION_CONTEXT, USER_INFORMATION].map(|it| of(it).count()) != [1, 1]
+            || of(context).count() == 0
+        {
+            return Err(abort_for(5));
+        }
+        let mut contexts = Vec::<(u8, Vec<Item>)>::new();
+        for it in of(context) {
+            let (fields, parts) = it.contents.split_at_checked(4).ok_or(abort_for(6))?;
+            let parts = items(parts).ok_or(abort_for(6))?;
+            let count = |kind| parts.iter().filter(|it| it.kind == kind).count();
+            if count(TRANSFER_SYNTAX) == 0
+                || count(ABSTRACT_SYNTAX) != usize::from(context == OFFERED)
+                || contexts.iter().any(|(id, _)| *id == fields[0])
+            {
+                return Err(abort_for(5));
+            }
+            contexts.push((fields[0], parts));
+        }
+        let user = items(of(USER_INFORMATION).next().unwrap().contents).ok_or(abort_for(6))?;
+        if self.fault == Fault::Picky {
+            let every = || {
+                let inner = contexts.iter().flat_map(|(_, parts)| parts);
+                all.iter().chain(inner).chain(&user)
+            };
+            let known = [0x10, 0x20, 0x21, 0x30, 0x40, 0x50, 0x51, 0x52, 0x55];
+            let is_right = |it: &Item| {
+                it.reserved == 0 && known.contains(&it.kind) && it.contents.last() != Some(&0)
+            };
+            let mut lists = contexts.iter().map(|(_, parts)| parts).chain([&all, &user]);
+            if !every().all(|it| is_right(it) || it.kind == MAXIMUM_LENGTH)
+                || !lists.all(|list| list.is_sorted_by_key(|it| it.kind))
+            {
+                return Err(Gone);
+            }
+        }
+        Ok((user, contexts))
+    }
+
+    fn answer(&self, stream: &mut TcpStream, request: &Message, open: &Open) -> Result<(), Stop> {
+        let field = number(&request.command, 0x0100).unwrap();
+        let mut status: u16 = if self.fault == Fault::Fails {
+            0x0110
+        } else {
+            0
+        };
+        match field {
+            0x0030 => {}
+            0x0001 => {
+                // The check can't go on without it.
+                status = 0;
+                let (command, dataset) = (request.command.clone(), request.dataset.clone());
+                let context = request.context;
+                *self.image.lock().unwrap() = Message {
+                    context,
+                    command,
+                    dataset,
+                };
+            }
+            0x0021 => self.send_image(),
+            _ => panic!("{field:04X}"),
+        }
+        let response = command(&[
+            (0x0002, value(&request.command, 0x0002).unwrap()),
+            (0x0100, &(field | 0x8000).to_le_bytes()),
+            (0x0120, value(&request.command, 0x0110).unwrap()),
+            (0x0800, &0x0101_u16.to_le_bytes()),
+            (0x0900, &status.to_le_bytes()),
+        ]);
+        let (half, rest) = response.split_at(20);
+        let id = request.context;
+        let all = match () {
+            () if self.breaks(inspect::LAST_PIECE) => {
+                vec![pdv(id, COMMAND | LAST, half), pdv(id, COMMAND | LAST, rest)]
+            }
+            () if self.breaks(inspect::MERGED) => {
+                let both = [pdv(id, COMMAND, half), pdv(id, COMMAND | LAST, rest)];
+                vec![both.concat()]
+            }
+            () if self.breaks(inspect::ONE_MESSAGE) => {
+                vec![pdv(id, COMMAND | LAST, &response).repeat(2)]
+            }
+            () if self.breaks(inspect::CONTROL_BITS) => vec![pdv(id, 0x83, &response)],
+            () => self.cut(id, COMMAND, &response, open.maximum),
+        };
+        all.iter().try_for_each(|it| self.write_data(stream, it))
+    }
+
+    fn write_data(&self, stream: &mut TcpStream, pdvs: &[u8]) -> Result<(), Stop> {
+        let reserved = u8::from(self.breaks(inspect::RESERVED));
+        let length = u32::try_from(pdvs.len()).unwrap();
+        write(stream, &pdu_with(DATA, reserved, length, pdvs))
+    }
+
+    /// A command or dataset as one PDV for each PDU.
+    fn cut(&self, id: u8, kind: u8, data: &[u8], maximum: u32) -> Vec<Vec<u8>> {
+        let maximum = if maximum == 0 { MAXIMUM } else { maximum };
+        let mut longest = (usize::try_from(maximum.min(MAXIMUM)).unwrap() - 6) & !1;
+        if self.breaks(inspect::MAXIMUM) {
+            longest += 2;
+        }
+        if self.breaks(inspect::EVEN) {
+            longest -= 1;
+        }
+        let pieces = Vec::from_iter(data.chunks(longest));
+        let (last, first) = pieces.split_last().unwrap();
+        let mut all = Vec::from_iter(first.iter().map(|piece| pdv(id, kind, piece)));
+        if self.breaks(inspect::EMPTY) {
+            all.push(pdv(id, kind, last));
+            all.push(pdv(id, kind | LAST, &[]));
+        } else {
+            all.push(pdv(id, kind | LAST, last));
+        }
+        all
+    }
+
+    /// Opens an association with the harness for that.
+    fn send_image(&self) {
+        let mut stream = TcpStream::connect(self.harness).unwrap();
+        dimse::send_at_once(&stream);
+        let Err(Abort(source, reason)) = self.try_send_image(&mut stream) else {
+            return;
+        };
+        if self.fault != Fault::Careless {
+            let _ = stream.write_all(&pdu(ABORT, &[0, 0, source, reason]));
+        }
+    }
+
+    fn try_send_image(&self, stream: &mut TcpStream) -> Result<(), Stop> {
+        let image = self.image.lock().unwrap();
+        let class = value(&image.command, 0x0002).unwrap();
+        let class = class.strip_suffix(b"\0").unwrap_or(class);
+        let syntaxes = [
+            item(ABSTRACT_SYNTAX, class),
+            item(TRANSFER_SYNTAX, IMPLICIT),
+        ];
+        let fields = [&[0, 1, 0, 0][..], &[b'A'; 32], &[0; 32]].concat();
+        let contents = [
+            fields,
+            item(APPLICATION_CONTEXT, b"1.2.840.10008.3.1.1.1"),
+            item(OFFERED, &[&[1, 0, 0, 0], &syntaxes.concat()[..]].concat()),
+            our_user(),
+        ];
+        write(stream, &pdu(REQUEST, &contents.concat()))?;
+        let answer = self.read(stream)?;
+        if answer[0] != ACCEPT {
+            return Err(abort_for(2));
+        }
+        let (user, _) = self.parts(&answer, ANSWERED)?;
+        let maximum = maximum(&user)?;
+        if (1..8).contains(&maximum) {
+            return Err(Abort(0, 0));
+        }
+
+        let mut dataset = image.dataset.clone();
+        if self.fault == Fault::Fails {
+            *dataset.last_mut().unwrap() ^= 1;
+        }
+        let mut pieces = self.cut(1, COMMAND, &image.command, maximum);
+        let data = self.cut(1, 0, &dataset, maximum);
+        let after = pieces.len();
+        pieces.extend(data);
+        if self.breaks(inspect::PIECE_ORDER) {
+            pieces.rotate_left(after);
+        }
+        if self.breaks(inspect::ONE_CONTEXT) {
+            pieces.last_mut().unwrap()[4] = 3;
+        }
+        for piece in pieces {
+            self.write_data(stream, &piece)?;
+        }
+        let open = Open {
+            maximum,
+            contexts: vec![1],
+        };
+        let mut messages = Messages::default();
+        while messages
+            .take(&self.read(stream)?, &open, self.fault)?
+            .is_empty()
+        {}
+        write(stream, &pdu(RELEASE, &[0; 4]))?;
+        self.read(stream).map(drop)
+    }
+}
+
+fn size(length: usize) -> [u8; 4] {
+    u32::try_from(length).unwrap().to_be_bytes()
+}
+
+fn write(stream: &mut TcpStream, bytes: &[u8]) -> Result<(), Stop> {
+    stream.write_all(bytes).map_err(|_| Gone)
+}
+
+/// Without the NULs at the end.
+fn name_of<'a>(item: &Item<'a>) -> &'a [u8] {
+    let end = item.contents.iter().rposition(|&byte| byte != 0);
+    &item.contents[..end.map_or(0, |end| end + 1)]
+}
+
+fn our_user() -> Vec<u8> {
+    let parts = [
+        item(MAXIMUM_LENGTH, &MAXIMUM.to_be_bytes()),
+        item(CLASS_UID, b"2.25.7"),
+    ];
+    item(USER_INFORMATION, &parts.concat())
+}
+
+fn maximum(user: &[Item]) -> Result<u32, Stop> {
+    let mut all = user.iter().filter(|it| it.kind == MAXIMUM_LENGTH);
+    let Some(first) = all.next() else {
+        return Ok(MAXIMUM);
+    };
+    if all.next().is_some() {
+        return Err(abort_for(5));
+    }
+    let length = first.contents.try_into().map_err(|_| abort_for(6))?;
+    Ok(u32::from_be_bytes(length))
+}
+
+/// Puts the pieces together.
+#[derive(Default)]
+struct Messages {
+    message: Message,
+    has_begun: bool,
+    has_command: bool,
+}
+
+impl Messages {
+    fn take(&mut self, pdu: &[u8], open: &Open, fault: Fault) -> Result<Vec<Message>, Stop> {
+        let pdvs = pdvs(&pdu[HEADER..]).ok_or(abort_for(6))?;
+        let is_odd = |it: &Pdv| it.control > 3 || it.data.is_empty() || it.data.len() % 2 == 1;
+        if fault == Fault::Picky && (pdu[1] != 0 || pdvs.len() > 1 || pdvs.iter().any(is_odd)) {
+            return Err(Gone);
+        }
+        let mut complete = Vec::new();
+        for pdv in pdvs {
+            if !open.contexts.contains(&pdv.context) {
+                return Err(abort_for(6));
+            }
+            let is_command = pdv.control & COMMAND != 0;
+            if is_command == self.has_command
+                || self.has_begun && pdv.context != self.message.context
+            {
+                return Err(Abort(0, 0));
+            }
+            self.has_begun = true;
+            self.message.context = pdv.context;
+            match is_command {
+                true => self.message.command.extend(pdv.data),
+                false => self.message.dataset.extend(pdv.data),
+            }
+            if pdv.control & LAST == 0 {
+                continue;
+            }
+            if is_command && number(&self.message.command, 0x0800) != Some(0x0101) {
+                self.has_command = true;
+            } else {
+                complete.push(std::mem::take(self).message);
+            }
+        }
+        Ok(complete)
+    }
+}
+
+/// Runs the check on such a PACS, and returns the problems and the cases.
+fn run(fault: Fault) -> (Vec<results::Problem>, Vec<results::Case>) {
+    let check = run_with(fault, |_| {});
+    (check.problems, check.numbers.cases)
+}
+
+/// `accept` changes what we accept.
+fn run_with(fault: Fault, accept: impl FnOnce(&mut Pacs)) -> results::Check {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut pacs = pacs(listener.local_addr().unwrap().to_string());
+    accept(&mut pacs);
+    let receiver = Receiver::listen(&pacs, "127.0.0.1:0").unwrap();
+    let server = Arc::new(Server {
+        fault,
+        harness: receiver.addr,
+        image: Mutex::default(),
+    });
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let server = server.clone();
+            thread::spawn(move || server.serve(stream.unwrap()));
+        }
+    });
+    let mut output = Output::new(&pacs, &|_| {});
+    let result = protocol::check(&pacs, &receiver, &mut output);
+    let listen = Private::new().text("here");
+    output.into_check(Settings::Protocol { listen }, &result)
+}
+
+/// The cases that ended in another way.
+fn wrong(problems: &[results::Problem]) -> BTreeSet<String> {
+    let wrong = problems
+        .iter()
+        .filter(|it| it.kind == results::ProblemKind::WrongEnding);
+    wrong.map(|it| it.doing.what.to_string()).collect()
+}
+
+#[test]
+fn passes_a_pacs_that_keeps_to_the_specification() {
+    let (problems, cases) = run(Fault::Nothing);
+    let problems = Vec::from_iter(problems.iter().map(|it| it.message.to_string()));
+    assert_eq!(problems, [""; 0]);
+    assert!(cases.len() > 60);
+    let names = BTreeSet::from_iter(cases.iter().map(|it| &it.name));
+    assert_eq!(names.len(), cases.len());
+}
+
+/// No case is there for nothing.
+#[test]
+fn every_case_can_fail() {
+    let (failing, cases) = run(Fault::Fails);
+    let (careless, _) = run(Fault::Careless);
+    let all = BTreeSet::from_iter(cases.iter().map(|it| it.name.clone()));
+    let works = cases.iter().filter(|it| it.expected == "works");
+    let works = BTreeSet::from_iter(works.map(|it| it.name.clone()));
+    assert_eq!(wrong(&failing), works);
+    assert_eq!(wrong(&careless), &all - &works);
+}
+
+#[test]
+fn catches_a_pacs_that_takes_only_what_is_usual() {
+    let expected = [
+        "0xFF in the reserved bytes of a request",
+        "0xFF in the reserved byte of a P-DATA-TF",
+        "0xFF in the reserved bytes of a release",
+        "an unknown item",
+        "an unknown item in a presentation context",
+        "an unknown item in the user information",
+        "user information in another order",
+        "items in another order",
+        "the transfer syntax before the abstract syntax",
+        "UIDs that end with a NUL",
+        "pieces of 7 bytes",
+        "pieces of 1 byte",
+        "two pieces in one PDU",
+        "an empty piece in the middle",
+        "an empty piece at the end",
+        "all bits of the control header set",
+        // It closes as soon as there are two pieces, instead of saying what is wrong.
+        "a dataset in the middle of a command",
+        "another context in the middle of a command",
+        "gets 0xFF in the reserved bytes of an answer",
+        "gets unknown items, and others in another order",
+        "gets a confirmation in pieces of 7 bytes",
+    ];
+    let expected = BTreeSet::from(expected.map(str::to_owned));
+    assert_eq!(wrong(&run(Fault::Picky).0), expected);
+}
+
+#[test]
+fn catches_a_pacs_that_counts_on_whole_pdus() {
+    let wrong = wrong(&run(Fault::ReadsOnce).0);
+    assert!(wrong.contains("one byte at a time"), "{wrong:?}");
+    assert!(wrong.contains("two PDUs at once"), "{wrong:?}");
+    assert!(!wrong.contains("a C-ECHO"), "{wrong:?}");
+}
+
+#[test]
+fn accepts_only_the_known_difference() {
+    use protocol::Ending::{Closed, Failed};
+
+    let check = run_with(Fault::Fails, |pacs| {
+        pacs.endings = &[
+            ("a C-ECHO", Failed(0x0110)),
+            // It ends in another way than we know, so that is still a problem.
+            ("pieces of 2 bytes", Closed),
+        ];
+    });
+    let wrong = wrong(&check.problems);
+    assert!(!wrong.contains("a C-ECHO"));
+    assert!(wrong.contains("pieces of 2 bytes") && wrong.contains("pieces of 7 bytes"));
+    let [accepted] = &check.accepted[..] else {
+        panic!("{:?}", check.accepted)
+    };
+    assert_eq!(accepted.kind, AcceptedKind::OtherEnding);
+    assert_eq!(accepted.what.as_deref(), Some("a C-ECHO"));
+
+    let check = run_with(Fault::Breaks(inspect::COPIED), |pacs| {
+        pacs.broken_rules = &[inspect::COPIED];
+    });
+    assert!(check.problems.is_empty());
+    let what = check.accepted.iter().map(|it| it.what.as_deref());
+    assert_eq!(Vec::from_iter(what), [Some(inspect::COPIED.broken)]);
+}
+
+#[test]
+fn catches_every_broken_rule() {
+    for &rule in inspect::RULES {
+        let (problems, _) = run(Fault::Breaks(rule));
+        let broken = problems
+            .iter()
+            .filter(|it| it.kind == results::ProblemKind::BrokenRule);
+        let broken = BTreeSet::from_iter(broken.map(|it| it.message.to_string()));
+        let says = format!("{} ({})", rule.broken, rule.requirement);
+        assert!(
+            broken.iter().any(|it| it.ends_with(&says)),
+            "{says}: {broken:?}"
+        );
+    }
+}
+
+/// The bytes of `docs/dev/dimse/examples.md`, which DCMTK sent.
+#[test]
+fn reads_and_writes_real_messages() {
+    let page = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/dev/dimse/examples.md"
+    );
+    let page = fs::read_to_string(page).unwrap();
+    let blocks = page.split("```text\n").skip(1);
+    let examples = Vec::from_iter(blocks.map(|block| {
+        let digits = block.split("```").next().unwrap().replace('\n', "");
+        let byte = |index| u8::from_str_radix(&digits[index..index + 2], 16).unwrap();
+        Vec::from_iter((0..digits.len()).step_by(2).map(byte))
+    }));
+    let [request, accept, echo, reply, ..] = &examples[..] else {
+        panic!("{}", examples.len())
+    };
+    let mut inspector = Inspector::new(MAXIMUM);
+    for example in &examples {
+        // All of them end where their length says.
+        assert_eq!(example[2..HEADER], size(example.len() - HEADER));
+        inspector.pdu(example, request);
+    }
+    // The page says so about the request.
+    assert_eq!(Vec::from_iter(inspector.broken), [inspect::RESERVED]);
+
+    let mut inspector = Inspector::new(MAXIMUM);
+    inspector.pdu(accept, request);
+    let messages = inspector.data(reply);
+    assert!(inspector.broken.is_empty(), "{:?}", inspector.broken);
+    assert_eq!(number(&messages[0].command, 0x0900), Some(0));
+    let ours = command(&[
+        (0x0002, &bytes::uid(uids::VERIFICATION)),
+        (0x0100, &[0x30, 0]),
+        (0x0110, &[1, 0]),
+        (0x0800, &[1, 1]),
+    ]);
+    assert_eq!(pdu(DATA, &pdv(1, COMMAND | LAST, &ours)), *echo);
+}

@@ -8,7 +8,9 @@ mod liar;
 mod lines;
 mod loads;
 mod moves;
+mod protocols;
 mod reports;
+mod requirements;
 mod runs;
 mod saved;
 
@@ -99,6 +101,8 @@ fn pacs(addr: String) -> Pacs {
         added_attributes: &[],
         changed_attributes: &[],
         miscounts_pending: false,
+        endings: &[],
+        broken_rules: &[],
         ..Pacs::profile(PacsName::Dcm4chee)
     }
 }
@@ -623,6 +627,7 @@ fn accepts_unsupported_keys_only_from_the_list() {
         kind: AcceptedKind::UnsupportedKey,
         level: Some(Level::Study),
         tag: Some(tags::MODALITIES_IN_STUDY),
+        what: None,
     };
     // Each study didn't match, and came without the attribute.
     assert_eq!(accepted, [ignored; 30]);
@@ -817,6 +822,7 @@ fn unknown_values_match_unless_accepted_otherwise() {
         kind: AcceptedKind::UnknownLeftOut,
         level: Some(Level::Study),
         tag: Some(tags::STUDY_ID),
+        what: None,
     };
     assert_eq!(accepted, [left_out]);
 }

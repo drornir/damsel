@@ -7,7 +7,10 @@ use dicom_core::Tag;
 use dicom_dictionary_std::tags;
 use serde::{Deserialize, Serialize};
 
-use crate::find::Level;
+use crate::{
+    find::Level,
+    protocol::{Ending, Rule, accepted},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -53,6 +56,10 @@ pub struct Pacs {
     /// Accepted difference: the numbers of images in pending replies to C-MOVE may be
     /// wrong. Those in the final reply may not.
     pub miscounts_pending: bool,
+    /// Accepted difference: cases of the protocol check that end in another way, and how.
+    pub endings: &'static [(&'static str, Ending)],
+    /// Accepted difference: rules for the bytes that one sends, which the PACS breaks.
+    pub broken_rules: &'static [Rule],
 }
 
 /// An accepted difference that came up.
@@ -61,6 +68,8 @@ pub struct Accepted {
     pub kind: AcceptedKind,
     pub level: Option<Level>,
     pub tag: Option<Tag>,
+    /// If it isn't about an attribute.
+    pub what: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -80,6 +89,10 @@ pub enum AcceptedKind {
     OriginalsAdded,
     /// See [`Pacs::miscounts_pending`].
     MiscountedPending,
+    /// See [`Pacs::endings`].
+    OtherEnding,
+    /// See [`Pacs::broken_rules`].
+    BrokenRule,
 }
 
 impl AcceptedKind {
@@ -93,6 +106,8 @@ impl AcceptedKind {
             Self::ChangedAttribute => "Changes an attribute of images",
             Self::OriginalsAdded => "Adds the original values of what it changed",
             Self::MiscountedPending => "Miscounts images before the final reply to C-MOVE",
+            Self::OtherEnding => "Takes unusual or invalid messages in another way",
+            Self::BrokenRule => "Breaks a rule for the bytes that it sends",
         }
     }
 
@@ -125,6 +140,13 @@ impl AcceptedKind {
             Self::MiscountedPending => {
                 "The counts before the final reply only show progress, and those in the final \
                  reply were right."
+            }
+            Self::OtherEnding => {
+                "No image depends on it, as proper messages work. Damsel has to do what its \
+                 specification says."
+            }
+            Self::BrokenRule => {
+                "Damsel has to keep this rule, and has to work with PACSs that don't."
             }
         }
     }
@@ -176,6 +198,8 @@ impl Pacs {
             // dcm4chee sometimes counts an image both as completed and as remaining. Seen
             // with 5.36.0, in about one of 45 runs.
             miscounts_pending: matches!(name, PacsName::Dcm4chee),
+            endings: accepted::endings(name),
+            broken_rules: accepted::broken_rules(name),
         }
     }
 }

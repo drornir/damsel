@@ -85,6 +85,7 @@ fn all_passed() -> Vec<results::Check> {
                 image_size: 512,
                 listen: listen(),
             },
+            Settings::Protocol { listen: listen() },
         ]
         .map(passed),
     );
@@ -546,10 +547,10 @@ fn says_how_each_check_ended() {
     assert_eq!(
         lines[..4],
         [
-            "         store    find    move              crash          load",
-            "orthanc  not run  FAILED  could not finish  could not run  passed",
+            "         store    find    move              crash          load    protocol",
+            "orthanc  not run  FAILED  could not finish  could not run  passed  passed",
             "",
-            "Of 5 checks, 1 failed, 1 could not finish, 1 could not run, 1 was not run and 1 passed.",
+            "Of 6 checks, 1 failed, 1 could not finish, 1 could not run, 1 was not run and 2 passed.",
         ]
     );
     for line in [
@@ -570,6 +571,7 @@ fn says_how_each_check_ended() {
             "✗ failed",
             "! could not finish",
             "! could not run",
+            "✓ passed",
             "✓ passed"
         ]
     );
@@ -598,19 +600,19 @@ fn says_how_each_check_ended() {
 #[test]
 fn passes_only_if_everything_did() {
     let verdict = |checks| views(&[results_of(checks)], &[]).0[3].clone();
-    assert_eq!(verdict(all_passed()), "All 5 checks passed.");
+    assert_eq!(verdict(all_passed()), "All 6 checks passed.");
     let (_, page) = views(&[results_of(all_passed())], &[]);
     assert!(page.contains(r#"<p class="verdict passed"><span class="icon" aria-hidden="true">✓<"#));
     assert!(page.contains("None in the checks that were run."));
 
     let mut checks = all_passed();
-    checks.pop();
-    assert_eq!(verdict(checks), "Of 5 checks, 1 was not run and 4 passed.");
+    checks.remove(4);
+    assert_eq!(verdict(checks), "Of 6 checks, 1 was not run and 5 passed.");
 
     // Whatever the file says about itself.
     let mut checks = all_passed();
     checks[0].problems = problems(vec![finding("it", value(tags::STUDY_ID, "1", "2"))]);
-    assert_eq!(verdict(checks), "Of 5 checks, 1 failed and 4 passed.");
+    assert_eq!(verdict(checks), "Of 6 checks, 1 failed and 5 passed.");
 
     let mut nothing = results_of(Vec::new());
     nothing.pacs.clear();
@@ -625,7 +627,7 @@ fn colors_how_each_check_ended() {
     let mut checks = all_passed();
     checks[1].outcome = Outcome::Failed;
     checks[1].problems = problems(vec![finding("it", value(tags::STUDY_ID, "1", "2"))]);
-    checks.pop();
+    checks.remove(4);
     let lines = RefCell::new(Vec::new());
     let say = |line| lines.borrow_mut().push(line);
     report::sum_up(&results_of(checks), &say);
@@ -635,10 +637,10 @@ fn colors_how_each_check_ended() {
     let (failed, passed) = (red("FAILED"), green("passed"));
     let not_run = yellow("not run");
     let expected = [
-        "         store   find    move    crash   load".to_owned(),
-        format!("orthanc  {passed}  {failed}  {passed}  {passed}  {not_run}"),
+        "         store   find    move    crash   load     protocol".to_owned(),
+        format!("orthanc  {passed}  {failed}  {passed}  {passed}  {not_run}  {passed}"),
         String::new(),
-        red("Of 5 checks, 1 failed, 1 was not run and 3 passed."),
+        red("Of 6 checks, 1 failed, 1 was not run and 4 passed."),
         String::new(),
         format!("orthanc find: {failed}, 1 problem of 1 kind"),
     ];
@@ -719,6 +721,7 @@ fn full() -> Results {
         kind: AcceptedKind::AddedAttribute,
         level: Some(Level::Image),
         tag: Some(tags::ISSUER_OF_PATIENT_ID),
+        what: None,
     };
     checks[2].accepted = vec![Accepted::new(&added, 7)];
     let mut results = results_of(checks);
@@ -1109,7 +1112,7 @@ fn says_what_was_left_out() {
     }
     checks[2].numbers.decompressed = Some(5);
     checks[3].numbers.rounds.truncate(8);
-    checks.pop();
+    checks.remove(4);
     let said = gaps(checks);
     assert_eq!(
         said[..6],
@@ -1149,7 +1152,7 @@ fn puts_files_together() {
         results
     };
     let mut passed = all_passed();
-    let mut load = passed.pop().unwrap();
+    let mut load = passed.remove(4);
     // It was down.
     let error = vec![private("could not connect")];
     load.outcome = Outcome::CouldNotRun { error };
@@ -1170,7 +1173,7 @@ fn puts_files_together() {
     let (lines, _) = views(&[down(), first.clone_by_json()], &[]);
     assert_eq!(
         lines[1],
-        "orthanc  passed  passed  passed  passed  could not run"
+        "orthanc  passed  passed  passed  passed  could not run  passed"
     );
     assert!(!lines[2].starts_with("orthanc"));
 
@@ -1178,13 +1181,13 @@ fn puts_files_together() {
     let (lines, _) = views(&[first.clone_by_json(), first.clone_by_json(), down()], &[]);
     assert_eq!(
         lines[1],
-        "orthanc  passed  passed  passed  passed  could not run"
+        "orthanc  passed  passed  passed  passed  could not run  passed"
     );
     let again = of(PacsName::Orthanc, vec![all_passed().remove(4)], "1");
     let (lines, page) = views(&[again, first.clone_by_json(), down()], &[]);
     assert_eq!(
         lines[1],
-        "orthanc  passed  passed  passed  passed  could not run, passed"
+        "orthanc  passed  passed  passed  passed  could not run, passed  passed"
     );
     assert_eq!(cells(&page)[4], "! could not run✓ passed");
     let headings = lines
@@ -1243,7 +1246,7 @@ fn one_file_is_like_several() {
     }
     let mut one = several[0].clone_by_json();
     one.pacs.clear();
-    for files in several.chunks(5) {
+    for files in several.chunks(6) {
         let mut pacs = files[0].clone_by_json().pacs.remove(0);
         pacs.checks = files
             .iter()
@@ -1253,12 +1256,12 @@ fn one_file_is_like_several() {
     }
     let (lines, page) = views(&several, &[]);
     assert_eq!(views(&[one], &[]), (lines.clone(), page.clone()));
-    assert!(page.contains("1970-01-01 00:00 UTC to 1970-01-01 09:00 UTC"));
+    assert!(page.contains("1970-01-01 00:00 UTC to 1970-01-01 11:00 UTC"));
     let failed = lines
         .iter()
         .filter_map(|line| line.strip_suffix(": FAILED"));
     let expected = ["orthanc", "dcmqrscp"].iter().flat_map(|name| {
-        ["store", "find", "move", "crash", "load"].map(|it| format!("{name} {it}"))
+        ["store", "find", "move", "crash", "load", "protocol"].map(|it| format!("{name} {it}"))
     });
     assert_eq!(Vec::from_iter(failed), Vec::from_iter(expected));
 }
@@ -1274,6 +1277,33 @@ impl<T: serde::Serialize + serde::de::DeserializeOwned> CloneByJson for T {
 }
 
 #[test]
+fn shows_how_each_pacs_took_a_case() {
+    let case = |ended: &str| results::Case {
+        name: "a release of 5 bytes".to_owned(),
+        requirements: vec!["DIMSE-PDU-010".to_owned()],
+        expected: "aborted with 2, 6".to_owned(),
+        ended: ended.to_owned(),
+    };
+    let of = |name, ended| {
+        let mut checks = all_passed();
+        checks[5].numbers.cases = vec![case(ended)];
+        let mut results = results_of(checks);
+        results.pacs[0].name = name;
+        results
+    };
+    let all = [
+        of(PacsName::Dcm4chee, "aborted with 2, 6"),
+        of(PacsName::Orthanc, "released as if nothing was wrong"),
+    ];
+    let (_, page) = views(&all, &[]);
+    let row = "<th scope=\"row\">a release of 5 bytes</th><td>aborted with 2, 6</td><td>✓</td>\
+               <td>released as if nothing was wrong</td><td>DIMSE-PDU-010</td>";
+    assert_eq!(page.matches(row).count(), 1);
+    let (_, page) = views(&[results_of(all_passed())], &[]);
+    assert!(page.contains("No protocol check tried anything."));
+}
+
+#[test]
 fn explains_accepted_differences() {
     let mut checks = all_passed();
     let accepted = |tag, times| {
@@ -1281,6 +1311,7 @@ fn explains_accepted_differences() {
             kind: AcceptedKind::AddedAttribute,
             level: Some(Level::Image),
             tag: Some(tag),
+            what: None,
         };
         Accepted::new(&accepted, times)
     };
@@ -1290,7 +1321,7 @@ fn explains_accepted_differences() {
     ];
     checks[4].accepted = vec![accepted(tags::ISSUER_OF_PATIENT_ID, 4)];
     let (lines, page) = views(&[results_of(checks)], &[]);
-    assert!(lines.contains(&"All 5 checks passed.".to_owned()));
+    assert!(lines.contains(&"All 6 checks passed.".to_owned()));
     assert_eq!(page.matches("Adds an attribute to images").count(), 1);
     assert_eq!(page.matches("PS3.4, B.4.1.3").count(), 1);
     assert!(page.contains("<li>IssuerOfPatientID of images: 7 times in move, load</li>"));

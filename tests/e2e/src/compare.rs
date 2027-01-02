@@ -15,6 +15,7 @@ use crate::{
     },
     known_set::Image,
     pacs::{Accepted, AcceptedKind, Pacs},
+    protocol::{Ending, Rule},
 };
 
 /// What a query brings to light.
@@ -54,6 +55,8 @@ pub enum Action {
     Storing,
     Finding,
     Moving,
+    /// A case of the protocol check.
+    Trying,
 }
 
 impl fmt::Display for Doing {
@@ -62,6 +65,7 @@ impl fmt::Display for Doing {
             Action::Storing => "storing",
             Action::Finding => "finding",
             Action::Moving => "moving",
+            Action::Trying => "trying",
         };
         write!(f, "{action} {}", self.what)
     }
@@ -139,6 +143,17 @@ pub enum Problem {
     NeverConnected {
         receiver: String,
         images: usize,
+    },
+    /// A case of the protocol check ended in another way.
+    Ending {
+        ending: Ending,
+        expected: Ending,
+        /// That want the expected one.
+        requirements: String,
+    },
+    /// The PACS broke a rule for the bytes that it sends.
+    Rule {
+        rule: Rule,
     },
 }
 
@@ -307,6 +322,12 @@ impl fmt::Display for Difference {
                 "none of the {images} images arrived, and the PACS has never connected to \
                  {receiver}"
             ),
+            Problem::Ending {
+                ending,
+                expected,
+                requirements,
+            } => write!(f, "{ending}, instead of {expected} ({requirements})"),
+            Problem::Rule { rule } => write!(f, "{} ({})", rule.broken, rule.requirement),
         }
     }
 }
@@ -420,6 +441,7 @@ fn check_support(
             kind: AcceptedKind::HiddenUnsupportedKey,
             level: Some(level),
             tag: None,
+            what: None,
         }));
         return None;
     }
@@ -449,6 +471,7 @@ fn accepted_matches(
                 kind,
                 level: Some(level),
                 tag: Some(tag),
+                what: None,
             });
         };
         if is_found {
@@ -528,6 +551,7 @@ fn wrong_values(
                     kind: AcceptedKind::UnsupportedKey,
                     level: Some(level),
                     tag: Some(tag),
+                    what: None,
                 }));
                 return None;
             }

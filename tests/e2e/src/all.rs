@@ -374,6 +374,7 @@ impl Args {
                 start: None,
             },
             Single::Load(self.loads.clone()),
+            Single::Protocol,
         ]
     }
 }
