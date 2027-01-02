@@ -22,7 +22,7 @@ plan, and leave a comment saying what changed and why.
 
 Take an issue that nothing blocks. Changes go through a pull request
 [linked to its issue](linear.md), pass the
-[`check-before-merge` skill](../.agents/skills/check-before-merge/SKILL.md), and are
+[`check-before-merge` skill](../../.agents/skills/check-before-merge/SKILL.md), and are
 squash merged.
 
 An issue is often one pull request, but it can take several, and one pull request can
@@ -30,5 +30,5 @@ cover several issues. Do what fits the work.
 
 ## Keep what lasts in the repo
 
-What stays relevant after the implementation goes in `docs/` or `devdocs/`, in the
-pull request that makes it true. Drafts can live in Linear until then.
+What stays relevant after the implementation goes in `docs/`, or in `docs/dev/` if
+it's for ourselves, in the pull request that makes it true. Drafts can live in Linear until then.

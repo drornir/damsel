@@ -5,7 +5,7 @@ last_updated: 2027-01-02
 # License
 
 Damsel is MIT OR Apache-2.0. Dependencies must have a license listed in
-[deny.toml](../deny.toml), checked with `cargo deny check`. It doesn't catch C
+[deny.toml](../../deny.toml), checked with `cargo deny check`. It doesn't catch C
 libraries that crates bundle, so check those by hand.
 
 ## GPL

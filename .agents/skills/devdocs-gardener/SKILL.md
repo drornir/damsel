@@ -1,6 +1,6 @@
 ---
 name: devdocs-gardener
-description: How Damsel keeps `devdocs/`, the docs we write for ourselves, true and worth reading, by noticing when a page is missing, wrong, stale or bloated and fixing it as part of normal work. Use whenever a change makes a page wrong, a page misled you, a decision was made or a question answered that the code doesn't explain, at the end of a task, or when adding, changing, merging or removing a page.
+description: How Damsel keeps `docs/dev/`, the docs we write for ourselves, true and worth reading, by noticing when a page is missing, wrong, stale or bloated and fixing it as part of normal work. Use whenever a change makes a page wrong, a page misled you, a decision was made or a question answered that the code doesn't explain, at the end of a task, or when adding, changing, merging or removing a page.
 metadata:
   author: me@drornir.dev
   kind: preference
@@ -9,10 +9,10 @@ metadata:
 # Devdocs gardener
 
 A wrong page is worse than no page: people and agents act on it. Every agent tends
-`devdocs/` as it works, not only when asked.
+`docs/dev/` as it works, not only when asked.
 
 Everything here and in
-[devdocs/agentic-devdocs.md](../../../devdocs/agentic-devdocs.md) is a default, not
+[docs/dev/agentic-devdocs.md](../../../docs/dev/agentic-devdocs.md) is a default, not
 a law. Suggest it when it fits, then go with the user's call.
 
 ## Tending pages while you work
@@ -36,5 +36,5 @@ a law. Suggest it when it fits, then go with the user's call.
 
 ## Writing or reshaping a page
 
-Read [devdocs/agentic-devdocs.md](../../../devdocs/agentic-devdocs.md) first. It
-covers what belongs in `devdocs/`, what makes a page good, and the house rules.
+Read [docs/dev/agentic-devdocs.md](../../../docs/dev/agentic-devdocs.md) first. It
+covers what belongs in `docs/dev/`, what makes a page good, and the house rules.

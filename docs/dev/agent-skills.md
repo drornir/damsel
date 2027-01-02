@@ -10,7 +10,7 @@ short `description`. It reads the rest only when a task matches.
 
 This page is for anyone, person or agent, who writes, reviews or prunes skills.
 How agents tend skills while they work is in the
-[`skill-gardener` skill](../.agents/skills/skill-gardener/SKILL.md).
+[`skill-gardener` skill](../../.agents/skills/skill-gardener/SKILL.md).
 
 ## Two kinds of skills
 
@@ -71,7 +71,7 @@ skill for work that:
 - **Can run on autopilot.** A goal, context, a way to check the result, and a
   schedule. For example, babysitting PRs or hunting flaky tests.
 
-If none of these fit, a page in `devdocs/`, or nothing, is better.
+If none of these fit, a page in `docs/dev/`, or nothing, is better.
 
 The same cost applies to splitting a skill: split only when a topic needs its own
 trigger, or when later steps tempt the agent to rush the current one.
@@ -104,14 +104,14 @@ It changes over time, so read it live rather than relying on memory. The points
 below add to it.
 
 - **Point to docs first.** Coding standards and other shared knowledge live in
-  `devdocs/`. A skill links to the right page instead of carrying its
+  `docs/dev/`. A skill links to the right page instead of carrying its
   own copy.
 - **Keep the top light.** `SKILL.md` holds what every use needs. Material only
   some uses need goes in `references/` in the skill folder, with a one-line
   pointer that says when to read it. The pointer's wording decides whether the
   agent actually goes there. Keep `references/` for things only this skill needs,
   usually the low-level details agents trip on. Anything a human or another skill
-  would also want belongs in `devdocs/`.
+  would also want belongs in `docs/dev/`.
 - **Firm on the goal, loose on the steps.** Say what "done" looks like and how to
   check it. Be exact about limits and about context the agent can't find. Leave
   the steps, the error handling and runtime details (line numbers, file lists,
@@ -150,7 +150,7 @@ below add to it.
 
 ## Other agent files
 
-- No `AGENTS.md` or `CLAUDE.md`. Today's models do fine with skills and `devdocs/`.
+- No `AGENTS.md` or `CLAUDE.md`. Today's models do fine with skills and `docs/dev/`.
 - Hook scripts go in `.agents/hooks`.
 
 ## Vendored skills

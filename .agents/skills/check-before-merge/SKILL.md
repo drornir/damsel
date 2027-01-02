@@ -8,7 +8,7 @@ metadata:
 
 # Check before merge
 
-- The description links a [Linear ticket](../../../devdocs/linear.md). Create one
+- The description links a [Linear ticket](../../../docs/dev/linear.md). Create one
   if none fits.
 - `skill-gardener` and `devdocs-gardener` ran over the change and what you
   learned making it. Fixes go in the same pull request.
