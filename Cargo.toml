@@ -11,17 +11,64 @@ repository = "https://github.com/drornir/damsel"
 [workspace.dependencies]
 damsel-storage = { path = "crates/storage" }
 
-# Every package opts in with `[lints] workspace = true`. `mise run check` fails on
-# warnings.
+# The rules for `crates/` and `apps/`. Every package there opts in with
+# `[lints] workspace = true`. The reasons, and what lints can't check, are in
+# docs/dev/rust.md.
+#
+# Lint with `mise run clippy`, which fails on warnings. It lets tests do more, where
+# plain `cargo clippy --all-targets` would complain.
 
 [workspace.lints.rust]
-# A crate that needs unsafe, such as one wrapping a C codec, can allow it.
 unsafe_code = "deny"
 
 [workspace.lints.clippy]
-# Bad input from the network must become an error, not a crash.
+# The strictest groups. When a lint turns out to be redundant, switch it off here and
+# say why.
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+cargo = { level = "warn", priority = -1 }
+# Asks for what only crates.io shows, and we don't publish there.
+cargo_common_metadata = "allow"
+# Our libraries decide this, not we: snafu and clap already need different versions of
+# syn. `cargo deny` lists the duplicates.
+multiple_crate_versions = "allow"
+
+# The rest is from clippy's restriction group, which isn't meant to be used whole.
+
+# Never panic: bad input must become an error, not a crash. Functions and macros that
+# panic but have no lint of their own are in clippy.toml.
 unwrap_used = "warn"
-# `as` silently changes values that don't fit. Use `try_from`.
-cast_possible_truncation = "warn"
-cast_possible_wrap = "warn"
-cast_sign_loss = "warn"
+expect_used = "warn"
+unwrap_in_result = "warn"
+panic = "warn"
+panic_in_result_fn = "warn"
+todo = "warn"
+unimplemented = "warn"
+unreachable = "warn"
+indexing_slicing = "warn"
+string_slice = "warn"
+# These panic when the output is closed.
+print_stdout = "warn"
+print_stderr = "warn"
+dbg_macro = "warn"
+# Ends every connection, not only the one that failed.
+exit = "warn"
+
+# Handle overflow and division by zero. Use `checked_add` and the like. `pedantic` has
+# the lints against `as` where it changes the value.
+arithmetic_side_effects = "warn"
+
+# Don't lose errors.
+let_underscore_must_use = "warn"
+unused_result_ok = "warn"
+map_err_ignore = "warn"
+
+# An exception is an `#[expect(lint, reason = "...")]` the maintainer approved.
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+
+[profile.release]
+# Overflow that the lints missed panics, instead of giving a wrong number.
+overflow-checks = true
+# Never set `panic = "abort"`. A panic may end only the connection it happened in, and
+# with "abort" it ends the whole app.
