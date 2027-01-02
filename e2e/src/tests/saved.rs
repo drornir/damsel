@@ -17,10 +17,10 @@ use private::Text;
 use results::{Accepted, Object, Outcome, ProblemKind, Stage};
 
 /// A directory that goes away with the test.
-struct Dir(PathBuf);
+pub struct Dir(pub PathBuf);
 
 impl Dir {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let dir = env::temp_dir().join(format!("damsel-e2e-{}", new_uid()));
         fs::create_dir(&dir).unwrap();
         Self(dir)
@@ -56,7 +56,8 @@ pub fn save_check(
     read.pacs.remove(0).checks.remove(0)
 }
 
-fn results_of(checks: Vec<results::Check>) -> Results {
+/// The results of these checks on a made-up PACS.
+pub fn results_of(checks: Vec<results::Check>) -> Results {
     let text = |text| Private::new().text(text);
     Results::new(vec![results::Pacs {
         name: PacsName::Orthanc,
@@ -69,10 +70,10 @@ fn results_of(checks: Vec<results::Check>) -> Results {
     }])
 }
 
-struct Run {
+pub struct Run {
     lines: Vec<String>,
     json: String,
-    results: Results,
+    pub results: Results,
     result: Result<(), Error>,
 }
 
@@ -125,7 +126,7 @@ fn run_harness(addr: &str, args: &[&str]) -> Run {
     }
 }
 
-fn run_liar(fault: Fault, args: &[&str]) -> Run {
+pub fn run_liar(fault: Fault, args: &[&str]) -> Run {
     run_harness(&liar(fault, nothing_accepted()).addr, args)
 }
 

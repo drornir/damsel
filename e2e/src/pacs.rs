@@ -78,6 +78,18 @@ pub enum AcceptedKind {
 }
 
 impl AcceptedKind {
+    /// What the PACS does differently, for the reports.
+    pub fn what(self) -> &'static str {
+        match self {
+            Self::UnsupportedKey => "Ignores a key in searches, and leaves it out of the answers",
+            Self::UnknownLeftOut => "Leaves out of a search what has no value there",
+            Self::AddedAttribute => "Adds an attribute to images",
+            Self::ChangedAttribute => "Changes an attribute of images",
+            Self::OriginalsAdded => "Adds the original values of what it changed",
+            Self::MiscountedPending => "Miscounts images before the final reply to C-MOVE",
+        }
+    }
+
     /// Why we accept it, for the reports.
     pub fn why(self) -> &'static str {
         match self {

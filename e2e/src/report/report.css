@@ -1,0 +1,152 @@
+:root {
+  color-scheme: light dark;
+  --page: #ffffff;
+  --panel: #f6f6f6;
+  --ink: #191919;
+  --soft: #5c5c5c;
+  --line: #dedede;
+  --axis: #a8a8a8;
+  --link: #1b5cb0;
+  --good: #006c10;
+  --bad: #b3201f;
+  --odd: #7d4e00;
+  --pacs-0: #257de0;
+  --pacs-1: #f47230;
+  --pacs-2: #00b894;
+}
+@media screen and (prefers-color-scheme: dark) {
+  :root {
+    --page: #191919;
+    --panel: #242424;
+    --ink: #efefef;
+    --soft: #a8a8a8;
+    --line: #3a3a3a;
+    --axis: #6a6a6a;
+    --link: #84b9f3;
+    --good: #53c556;
+    --bad: #ff8c85;
+    --odd: #fbb315;
+    --pacs-0: #338ced;
+    --pacs-1: #e76624;
+    --pacs-2: #00a888;
+  }
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0 auto;
+  max-width: 64rem;
+  padding: 1.5rem 1rem 4rem;
+  background: var(--page);
+  color: var(--ink);
+  font: 1rem/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  overflow-wrap: break-word;
+}
+h1, h2, h3, h4 { line-height: 1.25; text-wrap: balance; }
+h1 { margin: 0; font-size: 1.25rem; }
+h2 { margin: 3rem 0 0.75rem; padding-top: 1rem; border-top: 1px solid var(--line); font-size: 1.5rem; }
+h3 { margin: 1.75rem 0 0.5rem; font-size: 1.125rem; }
+h4 { margin: 0 0 0.5rem; font-size: 1rem; }
+p { margin: 0.5rem 0; max-width: 44rem; }
+ul { margin: 0.25rem 0; padding-left: 1.25rem; max-width: 44rem; }
+a { color: var(--link); }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+
+.dates, .times { color: var(--soft); }
+.times { font-weight: 400; white-space: nowrap; }
+.verdict { margin: 0.75rem 0 1.5rem; max-width: none; font-size: 1.75rem; font-weight: 600; line-height: 1.25; }
+.note { padding-left: 0.75rem; border-left: 3px solid var(--axis); }
+
+.passed { --state: var(--good); }
+.failed { --state: var(--bad); }
+.stopped { --state: var(--odd); }
+.not-run { --state: var(--soft); }
+.status, .verdict .icon { color: var(--state); }
+.status { font-weight: 600; }
+.stopped.status, .not-run.status { font-style: italic; }
+.icon { display: inline-block; min-width: 1ch; text-align: center; font-style: normal; }
+
+nav { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; margin-top: 1.5rem; }
+
+.wide { margin: 0.75rem 0; overflow-x: auto; }
+table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { padding: 0.5rem 1rem 0.5rem 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+thead th { color: var(--soft); font-size: 0.875rem; font-weight: 400; vertical-align: bottom; }
+td .status { display: inline-block; }
+td a .status { text-decoration: underline; }
+[aria-label="PACSs and checks"] table { width: 100%; }
+.short { white-space: nowrap; }
+.runs table { min-width: 56rem; font-size: 0.875rem; }
+.runs :is(th, td) { padding-right: 0.75rem; }
+[aria-label="Speeds"] table { min-width: 44rem; }
+
+dl { margin: 0.5rem 0; }
+dt { font-weight: 600; }
+dd { margin: 0 0 0.75rem; max-width: 44rem; }
+dd p { margin: 0; }
+
+article.failed, article.stopped { margin: 1.5rem 0; padding-left: 1rem; border-left: 3px solid var(--state); }
+article h3 { margin-top: 0; }
+.group { margin: 1rem 0; padding: 0.75rem 1rem; background: var(--panel); }
+.group dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; }
+.group dt { color: var(--soft); font-weight: 400; }
+.group dd { margin: 0; min-width: 0; }
+.group dd ul { margin: 0; padding: 0; list-style: none; }
+.message, pre { font: 0.8125rem/1.5 ui-monospace, Menlo, Consolas, monospace; }
+.message { max-width: none; }
+.messages { max-width: none; }
+.messages li { margin: 0.25rem 0; }
+summary { cursor: pointer; color: var(--link); }
+pre { overflow-x: auto; padding: 0.75rem 1rem; background: var(--panel); overflow-wrap: normal; }
+
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); gap: 1.5rem 2.5rem; margin: 1rem 0; }
+.speeds { margin-top: 1.75rem; }
+.speeds + .speeds { margin-top: 3rem; }
+figure { margin: 0; max-width: 30rem; }
+figcaption { min-height: 3em; font-size: 0.875rem; color: var(--soft); }
+figcaption strong { display: block; color: var(--ink); font-size: 1rem; }
+svg { display: block; width: 100%; height: auto; font-size: 12px; }
+svg text { fill: var(--ink); }
+/* Over the grid. */
+svg .heading { font-weight: 600; paint-order: stroke; stroke: var(--page); stroke-width: 4px; }
+svg .grid line { stroke: var(--line); }
+svg .grid .zero { stroke: var(--axis); }
+svg .grid text, svg .nothing { fill: var(--soft); }
+svg .target { fill: transparent; }
+svg g:hover > .target { fill: var(--panel); }
+.pacs-0 { --color: var(--pacs-0); }
+.pacs-1 { --color: var(--pacs-1); }
+.pacs-2 { --color: var(--pacs-2); }
+.pacs-other { --color: var(--soft); }
+svg .mark { fill: var(--color); }
+svg circle.mark { stroke: var(--page); stroke-width: 1; }
+svg .range { stroke: var(--color); stroke-width: 2; }
+svg .ring { fill: var(--page); stroke: var(--color); stroke-width: 2; }
+
+@media (max-width: 40rem) {
+  .verdict { font-size: 1.375rem; }
+  th, td { padding-right: 0.625rem; }
+  [aria-label="PACSs and checks"] { font-size: 0.8125rem; }
+  [aria-label="PACSs and checks"] :is(th, td) { padding-right: 0.375rem; overflow-wrap: normal; }
+  [aria-label="PACSs and checks"] .icon { display: block; text-align: left; }
+  .group dl { display: block; }
+  .group dd { margin-bottom: 0.5rem; }
+}
+
+@media print {
+  @page { margin: 1.5cm; }
+  body { max-width: none; padding: 0; font-size: 10pt; }
+  nav { display: none; }
+  a { color: inherit; text-decoration: none; }
+  h2, h3, h4, summary { break-after: avoid; }
+  #speed { break-before: page; }
+  figure, tr, .group li { break-inside: avoid; }
+  .wide { overflow: visible; }
+  .wide table { min-width: 0 !important; width: 100%; font-size: 8pt; }
+  thead th { font-size: inherit; }
+  th, td { padding-right: 0.5rem; }
+  .group { border: 1px solid var(--line); }
+  pre { white-space: pre-wrap; }
+  /* Paper can't be opened. Only long lists of values stay short. */
+  details:not(.group dd details)::details-content { content-visibility: visible; display: block; }
+}

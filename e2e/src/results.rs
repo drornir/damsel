@@ -251,7 +251,8 @@ impl fmt::Display for Load {
 }
 
 /// Something that the PACS got wrong. Problems that have everything in common but the
-/// object, the values and the message are most likely the same one.
+/// object, the values and the message are most likely the same one. The views group them in
+/// `report/groups.rs`.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct Problem {
     pub kind: ProblemKind,
@@ -401,10 +402,6 @@ impl Results {
             .context(SaveResultsSnafu { path })
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "for the views, which aren't there yet")
-    )]
     pub fn read(path: &Path) -> Result<Self, Error> {
         #[derive(Deserialize)]
         struct Format {

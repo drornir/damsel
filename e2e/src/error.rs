@@ -197,6 +197,9 @@ pub enum Error {
         known: u32,
     },
 
+    #[snafu(display("could not save the report in {}", path.display()))]
+    SaveReport { path: PathBuf, source: io::Error },
+
     #[snafu(display("{pacs} got {count} things wrong"))]
     Differences { pacs: PacsName, count: usize },
 }
