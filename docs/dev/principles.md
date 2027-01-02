@@ -14,6 +14,8 @@ How to decide what nobody has written down.
 3. **Simple and modern inside, the old protocols at the edge.** Damsel is a full solution by
    itself. It speaks the old protocols so that other systems can work with it, but they don't
    decide how it is built.
+4. **Everything reasonable can be configured, and nothing has to be.** The defaults must do for the
+   average user.
 
 ## Style
 
