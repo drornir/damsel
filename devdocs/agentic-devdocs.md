@@ -13,9 +13,9 @@ agents tend pages while they work is in the
 
 ## Where it belongs
 
-**The repo holds the present, Linear holds the past.** Everything there is to know
-about how Damsel is now is in the repo. Past decisions, what was turned down, and
-how we got here are in [Linear](linear.md).
+**The repo holds the present, Linear holds the past and the plans.** Everything
+there is to know about how Damsel is now is in the repo. Past decisions, what was
+turned down, and [what we plan to do](sdlc.md) are in Linear.
 
 - **`devdocs/`**: what people and agents both need, or more than one skill needs.
 - **A skill**: steps an agent follows at a certain moment. It links to the page for
@@ -30,7 +30,7 @@ how we got here are in [Linear](linear.md).
 - **Start with what the reader came for.** Background goes last, or goes away.
 - **Leave out what goes stale by itself**: file lists, versions, anything the code
   or `--help` already answers.
-- **Mark what isn't true yet.** A plan that reads like a fact misleads.
+- **Only what is true now.** Plans and drafts stay in Linear until they are.
 - **Cut as you add.** Adding feels safe and removing feels risky, so pages silt up.
 
 ## House rules
