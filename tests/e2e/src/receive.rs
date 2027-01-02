@@ -2,7 +2,10 @@
 
 use std::{
     net::{SocketAddr, TcpListener, TcpStream},
-    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Condvar, Mutex, MutexGuard, PoisonError,
+        mpsc::{self, Sender},
+    },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -62,6 +65,27 @@ struct State {
     is_done: bool,
     /// When the PACS last connected or sent an image.
     last_active: Option<Instant>,
+    /// Who takes new connections instead of us.
+    raw: Option<Sender<TcpStream>>,
+}
+
+/// The new connections, for as long as it lives.
+pub struct Raw<'a> {
+    shared: &'a Shared,
+    sockets: mpsc::Receiver<TcpStream>,
+}
+
+impl Raw<'_> {
+    /// The next connection, or `None` if there is none in this time.
+    pub fn next(&self, within: Duration) -> Option<TcpStream> {
+        self.sockets.recv_timeout(within).ok()
+    }
+}
+
+impl Drop for Raw<'_> {
+    fn drop(&mut self) {
+        self.shared.lock().raw = None;
+    }
 }
 
 #[derive(Default)]
@@ -123,6 +147,12 @@ impl Receiver {
                 if socket.set_nonblocking(false).is_err() {
                     continue;
                 }
+                let raw = accepted.lock().raw.clone();
+                if let Some(raw) = raw {
+                    // Whoever wanted it may be gone by now, and then it just closes.
+                    let _ = raw.send(socket);
+                    continue;
+                }
                 send_at_once(&socket);
                 accepted.connected();
                 let (pacs, shared) = (pacs.clone(), accepted.clone());
@@ -134,6 +164,16 @@ impl Receiver {
             shared,
             listening: Some(listening),
         })
+    }
+
+    /// Hands over every new connection as it is.
+    pub fn raw(&self) -> Raw<'_> {
+        let (sender, sockets) = mpsc::channel();
+        self.shared.lock().raw = Some(sender);
+        Raw {
+            shared: &self.shared,
+            sockets,
+        }
     }
 
     /// When the PACS last connected or sent an image, if it ever did.

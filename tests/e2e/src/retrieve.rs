@@ -80,6 +80,7 @@ pub fn check<'a>(
                         kind: AcceptedKind::MiscountedPending,
                         level: None,
                         tag: None,
+                        what: None,
                     })),
                     Some(problem) => report(wrong(problem)),
                     None => {}
@@ -291,6 +292,7 @@ fn accepted(pacs: &Pacs, got: &InMemDicomObject, problem: &Problem) -> Option<Ac
         kind,
         level: Some(Level::Image),
         tag: Some(tag),
+        what: None,
     })
 }
 

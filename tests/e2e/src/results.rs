@@ -108,6 +108,9 @@ pub enum Settings {
         real_images: bool,
         listen: Text,
     },
+    Protocol {
+        listen: Text,
+    },
     Crash {
         rounds: u16,
         /// Whether `--kill` and `--start` were given. What they were isn't saved, because
@@ -173,6 +176,19 @@ pub struct Numbers {
     /// One for each number of scanners, if that is what the check is about.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub loads: Vec<Load>,
+    /// Of the protocol check.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cases: Vec<Case>,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub struct Case {
+    pub name: String,
+    /// Of `docs/dev/dimse/`.
+    pub requirements: Vec<String>,
+    /// How it should have ended, and how it did.
+    pub expected: String,
+    pub ended: String,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -322,6 +338,10 @@ pub enum ProblemKind {
     LeftOut,
     /// The PACS never connected to us to send images.
     NeverConnected,
+    /// A case of the protocol check ended in another way.
+    WrongEnding,
+    /// The PACS broke a rule for the bytes that it sends.
+    BrokenRule,
 }
 
 /// The part of a check.
@@ -372,6 +392,9 @@ pub struct Accepted {
     pub level: Option<Level>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub attribute: Option<Attribute>,
+    /// What it is about, if it isn't an attribute.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub what: Option<String>,
     /// How often it came up. Several queries can find it in the same object.
     pub times: usize,
     pub why: String,
@@ -599,6 +622,18 @@ impl Problem {
                 images: Some(*images),
                 ..empty
             },
+            P::Ending {
+                ending, expected, ..
+            } => Self {
+                kind: ProblemKind::WrongEnding,
+                expected: Some(private.text(&expected.to_string())),
+                received: Some(private.text(&ending.to_string())),
+                ..empty
+            },
+            P::Rule { .. } => Self {
+                kind: ProblemKind::BrokenRule,
+                ..empty
+            },
         }
     }
 }
@@ -628,6 +663,7 @@ impl Accepted {
             kind: accepted.kind,
             level: accepted.level,
             attribute: accepted.tag.map(Attribute::new),
+            what: accepted.what.map(str::to_owned),
             times,
             why: accepted.kind.why().to_owned(),
         }

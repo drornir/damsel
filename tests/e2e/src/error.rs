@@ -32,6 +32,14 @@ pub enum Error {
         source: association::Error,
     },
 
+    /// Without dicom-rs.
+    #[snafu(display("could not open a connection with {called_ae} at {addr}"))]
+    RawConnection {
+        called_ae: String,
+        addr: String,
+        source: io::Error,
+    },
+
     #[snafu(display(
         "{called_ae} at {addr} rejected an association from {calling_ae} for {sop_class}"
     ))]

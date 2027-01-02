@@ -231,7 +231,7 @@ fn colors_only_where_it_should() {
 fn says_it_in_words_too() {
     let dir = Dir::new();
     let why = format!("docker could not start damsel-orthanc: {HARMLESS}");
-    let names = "store, find, move, crash, load";
+    let names = "store, find, move, crash, load, protocol";
     let plain = dir.all(&[], &[], NONE);
     assert!(
         plain
@@ -240,7 +240,7 @@ fn says_it_in_words_too() {
     );
     let path = dir.results();
     let expected = format!(
-        "orthanc · starting\northanc · deleting\nsaved the results in {}\nError: 5 of 5 checks \
+        "orthanc · starting\northanc · deleting\nsaved the results in {}\nError: 6 of 6 checks \
          did not pass\n\n",
         path.display()
     );
@@ -250,14 +250,14 @@ fn says_it_in_words_too() {
     let yellow = "\u{1b}[33mcould not run\u{1b}[0m";
     let first = format!("orthanc: {names}: {yellow}: {why}\n\n");
     assert!(colored.out.starts_with(&first), "{}", colored.out);
-    let row = format!("\northanc  {}\n", [yellow; 5].join("  "));
+    let row = format!("\northanc  {}\n", [yellow; 6].join("  "));
     assert!(colored.out.contains(&row), "{}", colored.out);
     let problem = format!("\n\u{1b}[31m  {why}\u{1b}[0m\n");
     assert!(colored.out.contains(&problem), "{}", colored.out);
     assert!(!colored.out.contains(EVIL));
     let steps = "\u{1b}[2morthanc · starting\u{1b}[0m\n\u{1b}[2morthanc · deleting\u{1b}[0m\n";
     assert!(colored.err.starts_with(steps), "{}", colored.err);
-    let error = "\n\u{1b}[31mError: 5 of 5 checks did not pass\u{1b}[0m\n\n";
+    let error = "\n\u{1b}[31mError: 6 of 6 checks did not pass\u{1b}[0m\n\n";
     assert!(colored.err.ends_with(error), "{}", colored.err);
     assert_eq!(strip(&colored.err), plain.err);
 }

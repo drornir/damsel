@@ -125,6 +125,11 @@ impl<'a> Output<'a> {
         self.now();
     }
 
+    /// The PACS said something, so the check says something about the PACS.
+    pub fn replied(&mut self) {
+        self.has_reply = true;
+    }
+
     /// Counts images that were sent, and the statuses that the PACS replied with.
     pub fn sent(&mut self, images: usize, replies: impl IntoIterator<Item = u16>) {
         self.numbers.images += images;
@@ -184,9 +189,12 @@ impl<'a> Output<'a> {
                 }
             }
         };
-        let is_known_set = matches!(
+        let keeps_no_count = matches!(
             settings,
-            Settings::Store { .. } | Settings::Find { .. } | Settings::Move { .. }
+            Settings::Store { .. }
+                | Settings::Find { .. }
+                | Settings::Move { .. }
+                | Settings::Protocol { .. }
         );
         let is_move = matches!(settings, Settings::Move { .. });
         let decompressed = is_move.then_some(self.decompressed());
@@ -199,8 +207,8 @@ impl<'a> Output<'a> {
             numbers: Numbers {
                 confirmed: self.total.confirmed,
                 decompressed,
-                lost: (!is_known_set).then_some(self.total.lost.len()),
-                changed: (!is_known_set).then_some(self.total.changed.len()),
+                lost: (!keeps_no_count).then_some(self.total.lost.len()),
+                changed: (!keeps_no_count).then_some(self.total.changed.len()),
                 ..self.numbers
             },
             problems: self.problems,

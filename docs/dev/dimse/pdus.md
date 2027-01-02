@@ -27,7 +27,7 @@ Offsets start at 0. The standard counts from 1.
 | DIMSE-PDU-011 | The length of a PDU must be checked against the [limits](choices.md#limits) before reserving memory for it. | Damsel, proposed |
 | DIMSE-PDU-012 | A PDU must be accepted in any number of TCP reads, and several PDUs in one read. | Damsel, proposed |
 | DIMSE-PDU-013 | UIDs in PDUs must be sent without padding, unlike those in commands and datasets. | PS3.8 F.1, PS3.5 9.1 |
-| DIMSE-PDU-014 | NULs and spaces at the end of a UID must be dropped before comparing. dicom-rs does so as well. | Damsel, proposed |
+| DIMSE-PDU-014 | NULs at the end of a UID must be dropped before comparing. Spaces must not: the name is unknown then. The three PACSs we test do the same. | Damsel, proposed |
 
 ## The seven types
 
@@ -78,7 +78,7 @@ DIMSE-PDU-010.
 
 | ID            | Requirement                                                                                         | From        |
 | ------------- | --------------------------------------------------------------------------------------------------- | ----------- |
-| DIMSE-PDU-015 | Bytes 10 to 73 of the A-ASSOCIATE-AC must be copied from the request as they are, padding included. | PS3.8 9.3.3 |
+| DIMSE-PDU-015 | Bytes 10 to 73 of the A-ASSOCIATE-AC must be copied from the request as they are, padding included. The three PACSs we test send 0 in bytes 42 to 73 instead, so a requester must not count on them. | PS3.8 9.3.3 |
 
 ### A-ASSOCIATE-RJ (0x03)
 

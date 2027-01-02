@@ -30,10 +30,28 @@ same ones.
 Say what a pass doesn't cover in the pull request. In the harness, `liar.rs` is the fake
 PACS that does all this: a new check there needs a fault that it catches.
 
+## Every requirement of the protocol
+
+Each requirement in [dimse/](dimse/index.md) is covered in one of these ways, and a test fails if
+one is forgotten:
+
+- **The `protocol` check** sends bytes that the specification allows or forbids, and checks how
+  the PACS takes them, and every byte that it sends back. Each case in
+  [cases.rs](../../tests/e2e/src/protocol/cases.rs) names its requirements. `protocols.rs` is its
+  fake PACS.
+- **[requirements.rs](../../tests/e2e/src/tests/requirements.rs)** lists the others, and what
+  covers them: another check, a test next to Damsel's code, or nothing yet.
+
+If a real PACS ends a case in another way, `protocol/accepted.rs` has exactly how. If all three
+disagree with us, look at the specification again.
+
+These cases must run one after the other. Eight at once made Orthanc look as if it didn't answer
+some, because others kept it busy.
+
 ## Real PACSs
 
 `cargo run --release -p damsel-e2e -- all` starts each PACS in `tests/e2e/other-pacs`,
-runs every check on it, deletes it, and sums up. It needs Docker and about 6 minutes. Run
+runs every check on it, deletes it, and sums up. It needs Docker and about 7 minutes. Run
 it after a change to what the checks send, expect or count, as the tests only know fake
 PACSs. `--help` has the rest.
 

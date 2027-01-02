@@ -23,6 +23,7 @@ mod output;
 mod pacs;
 mod private;
 mod progress;
+mod protocol;
 mod queries;
 mod real_images;
 mod receive;
@@ -159,6 +160,12 @@ enum Command {
 enum Single {
     #[command(flatten)]
     KnownSet(Check),
+
+    /// Try what the network protocol allows and what it forbids, byte by byte, and check how
+    /// the PACS takes it, and every byte that it sends
+    ///
+    /// Each case names the requirements of docs/dev/dimse that it is about.
+    Protocol,
 
     /// Kill the PACS while it takes images, start it again, and check that it has every
     /// image it confirmed. Repeat that, each time with the kill at another moment
@@ -395,6 +402,7 @@ fn settings(command: &Single, options: &Options, private: &Private) -> Settings 
             real_images,
             listen,
         },
+        Single::Protocol => Settings::Protocol { listen },
         Single::Crash { crashes, kill, .. } => Settings::Crash {
             rounds: crashes.rounds,
             own_commands: kill.is_some(),
@@ -418,6 +426,7 @@ fn check_name(settings: &Settings) -> &'static str {
         Settings::Store { .. } => "store",
         Settings::Find { .. } => "find",
         Settings::Move { .. } => "move",
+        Settings::Protocol { .. } => "protocol",
         Settings::Crash { .. } => "crash",
         Settings::Load { .. } => "load",
     }
@@ -455,6 +464,7 @@ fn perform(
             }
             run(pacs, check, receiver.as_deref(), set, output)
         }
+        Single::Protocol => protocol::check(pacs, &*listen()?, output),
         Single::Crash {
             crashes: Crashes { rounds },
             kill,

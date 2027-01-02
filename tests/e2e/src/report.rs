@@ -74,6 +74,7 @@ pub enum Kind {
     Move,
     Crash,
     Load,
+    Protocol,
 }
 
 impl Kind {
@@ -82,6 +83,7 @@ impl Kind {
             Settings::Store { .. } => Self::Store,
             Settings::Find { .. } => Self::Find,
             Settings::Move { .. } => Self::Move,
+            Settings::Protocol { .. } => Self::Protocol,
             Settings::Crash { .. } => Self::Crash,
             Settings::Load { .. } => Self::Load,
         }
@@ -95,6 +97,7 @@ impl fmt::Display for Kind {
             Self::Store => "store",
             Self::Find => "find",
             Self::Move => "move",
+            Self::Protocol => "protocol",
             Self::Crash => "crash",
             Self::Load => "load",
         })
@@ -354,6 +357,7 @@ impl<'a> Row<'a> {
                     }),
                 };
                 let attribute = accepted.attribute.as_ref().map(|it| it.name.clone());
+                let attribute = attribute.or_else(|| accepted.what.clone());
                 let level = accepted.level.map(groups::several);
                 let what = match (attribute, level) {
                     (Some(attribute), Some(level)) => format!("{attribute} of {level}"),
@@ -447,7 +451,7 @@ impl Run<'_> {
                     ));
                 }
             }
-            Settings::Load { .. } => {}
+            Settings::Protocol { .. } | Settings::Load { .. } => {}
         }
     }
 }

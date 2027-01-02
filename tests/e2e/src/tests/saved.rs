@@ -731,6 +731,7 @@ fn says_why_differences_are_accepted() {
         kind: AcceptedKind::AddedAttribute,
         level: Some(Level::Image),
         tag: Some(tag),
+        what: None,
     };
     for tag in [
         tags::ISSUER_OF_PATIENT_ID,

@@ -16,7 +16,7 @@ use super::{
 };
 use crate::{
     Args, NOT_TESTED, crash, load,
-    results::{Check, Harness, Load, Machine, Settings},
+    results::{Case, Check, Harness, Load, Machine, Settings},
     scan::image_bytes,
 };
 
@@ -64,12 +64,14 @@ pub fn page(report: &Report) -> String {
                     nav aria-label="Sections" {
                         a href="#problems" { "Problems" }
                         a href="#speed" { "Speed" }
+                        a href="#protocol" { "Protocol" }
                         a href="#accepted" { "Accepted differences" }
                         a href="#not-tested" { "Not tested" }
                         a href="#tested" { "What was tested" }
                     }
                     (problems(report))
                     (speed(report))
+                    (protocol(report))
                     (accepted(report))
                     (not_tested(report))
                     (tested(report))
@@ -483,6 +485,61 @@ fn lines(series: &Series, scanners: usize, mark: fn(&Load) -> Mark) -> Vec<Line>
     }
 }
 
+/// How each PACS took the cases of the protocol check, next to each other.
+fn protocol(report: &Report) -> Html {
+    let runs = report.rows.iter().flat_map(|row| {
+        let runs = row.runs(Kind::Protocol);
+        runs.map(move |run| (&row.name, &run.check.numbers.cases))
+    });
+    let runs = Vec::from_iter(runs.filter(|(_, cases)| !cases.is_empty()));
+    let mut all = Vec::<&Case>::new();
+    for case in runs.iter().flat_map(|(_, cases)| *cases) {
+        if !all.iter().any(|it| it.name == case.name) {
+            all.push(case);
+        }
+    }
+    let ended = |cases: &[Case], case: &Case| {
+        let it = cases.iter().find(|it| it.name == case.name);
+        it.map_or("–".to_owned(), |it| match it.ended == it.expected {
+            true => "✓".to_owned(),
+            false => it.ended.clone(),
+        })
+    };
+    html! {
+        section id="protocol" aria-labelledby="protocol-title" {
+            h2 id="protocol-title" { "Protocol" }
+            @if all.is_empty() {
+                p { "No protocol check tried anything." }
+            } @else {
+                p {
+                    "How each PACS took what we sent. ✓ is what Damsel's specification says. \
+                     Anything else is a problem or an accepted difference, and is listed there."
+                }
+                (table("Cases of the protocol check", html! {
+                    thead {
+                        tr {
+                            th scope="col" { "Case" }
+                            th scope="col" { "Expected" }
+                            @for (name, _) in &runs { th scope="col" { (name) } }
+                            th scope="col" { "Requirements" }
+                        }
+                    }
+                    tbody {
+                        @for case in all {
+                            tr {
+                                th scope="row" { (case.name) }
+                                td { (case.expected) }
+                                @for (_, cases) in &runs { td { (ended(cases, case)) } }
+                                td { (case.requirements.join(", ")) }
+                            }
+                        }
+                    }
+                }))
+            }
+        }
+    }
+}
+
 fn accepted(report: &Report) -> Html {
     html! {
         section id="accepted" aria-labelledby="accepted-title" {
@@ -666,6 +723,7 @@ fn describe(settings: &Settings) -> String {
         } => {
             format!("{}, sent to {listen}", images(*real_images))
         }
+        Settings::Protocol { listen } => format!("sent to {listen}"),
         Settings::Crash {
             rounds,
             own_commands,
