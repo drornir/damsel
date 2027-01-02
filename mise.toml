@@ -16,13 +16,15 @@ python = "3.14"
 run = "cargo fmt --all --check"
 
 [tasks.clippy]
+# `--keep-going` also checks the crates that don't depend on a broken one.
 run = [
     # The apps and libraries themselves, without their tests.
-    "cargo clippy --workspace --locked -- -D warnings",
-    # Again with the tests, which may do more. These lints have no setting for that in
-    # clippy.toml. `missing_const_for_fn` would ask for a const `main` in empty apps.
+    "cargo clippy --workspace --locked --keep-going -- -D warnings",
+    # Again with the tests. They may panic, as that is how a test fails, so `-A` allows what
+    # clippy.toml has no setting for. `missing_const_for_fn` would ask for a const `main` in
+    # empty apps.
     """
-    cargo clippy --workspace --all-targets --locked -- -D warnings \
+    cargo clippy --workspace --all-targets --locked --keep-going -- -D warnings \
         -A clippy::arithmetic_side_effects \
         -A clippy::disallowed_macros \
         -A clippy::disallowed_methods \
