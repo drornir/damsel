@@ -3,7 +3,7 @@
 use std::{
     net::{SocketAddr, TcpListener, TcpStream},
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
-    thread,
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
@@ -26,12 +26,26 @@ use crate::{
 /// sent everything.
 const GRACE: Duration = Duration::from_secs(1);
 
+/// Between two looks at whether someone connects.
+const PAUSE: Duration = Duration::from_millis(2);
+
 const DOING: &str = "sending us images";
 
-/// Listens until the harness exits.
+/// Listens until it is dropped.
 pub struct Receiver {
     pub addr: SocketAddr,
     shared: Arc<Shared>,
+    listening: Option<JoinHandle<()>>,
+}
+
+impl Drop for Receiver {
+    /// Returns once the port is free.
+    fn drop(&mut self) {
+        self.shared.lock().is_done = true;
+        if let Some(listening) = self.listening.take() {
+            let _ = listening.join();
+        }
+    }
 }
 
 #[derive(Default)]
@@ -44,6 +58,8 @@ struct Shared {
 struct State {
     arrivals: Arrivals,
     open_connections: usize,
+    /// Whether to take no more connections.
+    is_done: bool,
     /// When the PACS last connected or sent an image.
     last_active: Option<Instant>,
 }
@@ -89,17 +105,34 @@ impl Receiver {
     /// title.
     pub fn listen(pacs: &Pacs, addr: &str) -> Result<Self, Error> {
         let listener = TcpListener::bind(addr).context(ListenSnafu { addr })?;
+        // Connecting to ourselves could wake up the thread as well, but fails when the system
+        // has no ports left.
+        listener
+            .set_nonblocking(true)
+            .context(ListenSnafu { addr })?;
         let addr = listener.local_addr().context(ListenSnafu { addr })?;
         let shared = Arc::<Shared>::default();
         let (pacs, accepted) = (pacs.clone(), shared.clone());
-        thread::spawn(move || {
-            for socket in listener.incoming().flatten() {
+        let listening = thread::spawn(move || {
+            while !accepted.lock().is_done {
+                let Ok((socket, _)) = listener.accept() else {
+                    thread::sleep(PAUSE);
+                    continue;
+                };
+                // On some systems it is like the listener.
+                if socket.set_nonblocking(false).is_err() {
+                    continue;
+                }
                 accepted.connected();
                 let (pacs, shared) = (pacs.clone(), accepted.clone());
                 thread::spawn(move || serve(&pacs, socket, &shared));
             }
         });
-        Ok(Self { addr, shared })
+        Ok(Self {
+            addr,
+            shared,
+            listening: Some(listening),
+        })
     }
 
     /// When the PACS last connected or sent an image, if it ever did.

@@ -56,8 +56,8 @@ pub fn run(
     let mut scans = vec![rehearsal];
     let mut earlier = 0;
     for &number in numbers {
-        let scanners = send(pacs, number, images);
         output.stage(Stage::Scanners(number));
+        let scanners = send(pacs, number, images);
         let mut load = measure(&scanners, images);
         output.say(&load.to_string());
 

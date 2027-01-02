@@ -66,7 +66,8 @@ pub fn liar(fault: Fault, harness: Pacs) -> Pacs {
                     send(&mut association, reply(&request, status, None));
                 }
                 0x0020 => {
-                    let mut answers = answers(&entries, &dataset);
+                    let listed = Vec::from_iter(entries.iter().map(|entry| &entry.listed));
+                    let mut answers = answers(&listed, &dataset);
                     if let Fault::Answers(tamper) = fault {
                         tamper(&dataset, &mut answers);
                     }
@@ -135,7 +136,8 @@ fn files(entries: &[Entry], query: &InMemDicomObject) -> Vec<Image> {
     matches.filter_map(|entry| entry.file.clone()).collect()
 }
 
-fn answers(entries: &[Entry], query: &InMemDicomObject) -> Vec<InMemDicomObject> {
+/// What a C-FIND finds in the images.
+pub fn answers(images: &[&InMemDicomObject], query: &InMemDicomObject) -> Vec<InMemDicomObject> {
     let level = text(query, tags::QUERY_RETRIEVE_LEVEL).unwrap();
     let unique_key = match level.as_str() {
         "PATIENT" => tags::PATIENT_ID,
@@ -146,13 +148,13 @@ fn answers(entries: &[Entry], query: &InMemDicomObject) -> Vec<InMemDicomObject>
     };
     let mut seen = BTreeSet::new();
     let mut answers = Vec::new();
-    for Entry { listed, .. } in entries {
+    for &listed in images {
         if !seen.insert(text(listed, unique_key)) {
             continue;
         }
         // The values of an attribute in all images of the same study or series.
         let values = |parent, tag| {
-            let images = entries.iter().map(|entry| &entry.listed);
+            let images = images.iter();
             let related = images.filter(move |image| text(image, parent) == text(listed, parent));
             related.map(move |image| text(image, tag).unwrap())
         };

@@ -59,6 +59,30 @@ fn takes_everything() {
     assert_eq!(numbers.loads.len(), 2);
 }
 
+/// Sending can take minutes.
+#[test]
+fn says_what_it_does_before_it_sends() {
+    let archive = &Archive::start(NO_FAULTS);
+    let seen = std::cell::RefCell::new(Vec::new());
+    let watch = |now: &progress::Now| {
+        let images = archive.shared.len();
+        let mut seen = seen.borrow_mut();
+        if seen.last().is_none_or(|(stage, _)| *stage != now.stage) {
+            seen.push((now.stage, images));
+        }
+    };
+    let mut output = Output::new(&archive.pacs, &|_| {});
+    output.watch = &watch;
+    load::run(&archive.pacs, &archive.receiver, &[1, 4], 5, &mut output).unwrap();
+    let expected = [
+        (Some(Stage::Rehearsal), 0),
+        (Some(Stage::Scanners(1)), 3),
+        (Some(Stage::Scanners(4)), 8),
+        (Some(Stage::Recheck), 28),
+    ];
+    assert_eq!(seen.into_inner(), expected);
+}
+
 fn is_same_patient(a: &Image, b: &Image) -> bool {
     let patient = |image: &Image| text(&image.dataset, tags::PATIENT_ID);
     patient(a) == patient(b)

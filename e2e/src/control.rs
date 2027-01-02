@@ -1,12 +1,21 @@
-//! Kills the PACS, and starts it again.
+//! Starts, kills and deletes PACSs.
 
-use std::process::{Command, Stdio};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
 
 use snafu::{ResultExt, ensure};
 
 use crate::{
-    error::{CommandFailedSnafu, Error, RunCommandSnafu},
-    pacs::PacsName,
+    error::{
+        CommandFailedSnafu, DockerSnafu, Error, OldBuildSnafu, ReadSetupSnafu, RunCommandSnafu,
+        RunDockerSnafu,
+    },
+    pacs::{Pacs, PacsName},
+    receive::Receiver,
+    setup,
 };
 
 pub trait Control: Sync {
@@ -17,23 +26,28 @@ pub trait Control: Sync {
     fn start(&self) -> Result<(), Error>;
 }
 
+/// A PACS that is there for the harness alone.
+pub trait Deploy: Control {
+    fn pacs(&self) -> Pacs;
+
+    /// Whether anything of it is there, running or not, or only its data.
+    fn exists(&self) -> Result<bool, Error>;
+
+    /// Starts it without any data, if there is nothing of it. Returns once it's ready.
+    fn create(&self) -> Result<(), Error>;
+
+    /// Stops it, and deletes it with all of its data.
+    fn delete(&self) -> Result<(), Error>;
+
+    fn listen(&self, addr: &str) -> Result<Receiver, Error> {
+        Receiver::listen(&self.pacs(), addr)
+    }
+}
+
 /// Shell commands.
 pub struct Commands {
     pub kill: String,
     pub start: String,
-}
-
-impl Commands {
-    /// For the PACS as it runs from `e2e/pacs`. Kills all of its containers, so the
-    /// database as well.
-    pub fn compose(pacs: PacsName) -> Self {
-        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/pacs");
-        let compose = format!("docker compose --progress quiet -f '{dir}/{pacs}/compose.yaml'");
-        Self {
-            kill: format!("{compose} kill"),
-            start: format!("{compose} up -d --wait"),
-        }
-    }
 }
 
 impl Control for Commands {
@@ -56,4 +70,114 @@ fn run(command: &str) -> Result<(), Error> {
         .context(RunCommandSnafu { command })?;
     ensure!(status.success(), CommandFailedSnafu { command, status });
     Ok(())
+}
+
+/// The PACS as it runs from `e2e/pacs`.
+#[derive(Clone)]
+pub struct Compose {
+    pacs: PacsName,
+    /// The program.
+    docker: PathBuf,
+    /// `e2e/pacs`.
+    dir: PathBuf,
+}
+
+impl Compose {
+    pub fn new(pacs: PacsName) -> Self {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/pacs");
+        Self::with(pacs, Path::new("docker"), Path::new(dir))
+    }
+
+    pub fn with(pacs: PacsName, docker: &Path, dir: &Path) -> Self {
+        Self {
+            pacs,
+            docker: docker.to_owned(),
+            dir: dir.join(pacs.to_string()),
+        }
+    }
+
+    fn project(&self) -> String {
+        format!("damsel-{}", self.pacs)
+    }
+
+    /// Runs docker, and returns what it prints. `doing` is for the error.
+    fn docker(&self, doing: &str, command: &mut Command) -> Result<String, Error> {
+        let doing = format!("{doing} {}", self.project());
+        let output = command
+            .stdin(Stdio::null())
+            .output()
+            .context(RunDockerSnafu { doing: &doing })?;
+        let said = String::from_utf8_lossy(&output.stderr);
+        let reason = match said.trim() {
+            // Such as after Ctrl-C.
+            "" => output.status.to_string(),
+            said => said.to_owned(),
+        };
+        ensure!(output.status.success(), DockerSnafu { doing, reason });
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
+    fn compose(&self, doing: &str, args: &[&str]) -> Result<(), Error> {
+        let mut command = Command::new(&self.docker);
+        command
+            .args(["compose", "--progress", "quiet"])
+            // The environment could name another project, and this counts for more.
+            .args(["--project-name", &self.project(), "--file"])
+            .arg(self.dir.join("compose.yaml"))
+            .args(args);
+        self.docker(doing, &mut command).map(drop)
+    }
+
+    /// Fails if the files in `e2e/pacs` aren't those that the harness was built with.
+    /// Others could delete what isn't ours, and run what the results don't tell.
+    fn check_files(&self) -> Result<(), Error> {
+        let (_, files) = setup::files(self.pacs);
+        for (name, content) in files {
+            let path = self.dir.join(name);
+            let found = fs::read(&path).context(ReadSetupSnafu { path: &path })?;
+            ensure!(found == content.as_bytes(), OldBuildSnafu { path });
+        }
+        Ok(())
+    }
+}
+
+impl Control for Compose {
+    /// Kills all of its containers, so the database as well.
+    fn kill(&self) -> Result<(), Error> {
+        self.compose("kill", &["kill"])
+    }
+
+    fn start(&self) -> Result<(), Error> {
+        self.compose("start", &["up", "--detach", "--wait"])
+    }
+}
+
+impl Deploy for Compose {
+    fn pacs(&self) -> Pacs {
+        Pacs::profile(self.pacs)
+    }
+
+    /// Whoever started it, from whichever copy of this repository.
+    fn exists(&self) -> Result<bool, Error> {
+        let label = format!("label=com.docker.compose.project={}", self.project());
+        for args in [&["ps", "--all"][..], &["volume", "ls"]] {
+            let mut command = Command::new(&self.docker);
+            command.args(args).args(["--quiet", "--filter", &label]);
+            if !self.docker("look for", &mut command)?.trim().is_empty() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn create(&self) -> Result<(), Error> {
+        self.check_files()?;
+        // There can be an image of an older Dockerfile.
+        self.compose("start", &["up", "--detach", "--wait", "--build"])
+    }
+
+    fn delete(&self) -> Result<(), Error> {
+        self.check_files()?;
+        self.compose("delete", &["down", "--volumes"])
+    }
 }

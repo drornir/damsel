@@ -38,6 +38,8 @@ maud = "0.28"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = "0.11"
+# For Ctrl-C, so that no PACS is left running.
+signal-hook = "0.4"
 snafu = "0.9"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 uuid = { version = "1.30", features = ["v4"] }

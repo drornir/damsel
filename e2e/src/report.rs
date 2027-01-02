@@ -7,7 +7,7 @@ mod html;
 mod speeds;
 mod summary;
 
-use std::{fmt, fs, path::PathBuf};
+use std::{fmt, fs, path::PathBuf, slice};
 
 use clap::ValueEnum;
 use jiff::Timestamp;
@@ -49,7 +49,7 @@ pub fn run(args: &Args, say: &dyn Fn(String)) -> Result<(), Error> {
     let results = args.files.iter().map(|path| Results::read(path));
     let results = results.collect::<Result<Vec<_>, _>>()?;
     let report = Report::new(&results);
-    summary::print(&report, args.all, &|line| say(harmless(&one_line(&line))));
+    print(&report, args.all, say);
     if let Some(path) = &args.html {
         let dir = path.parent().map_or(Ok(()), fs::create_dir_all);
         dir.and_then(|()| fs::write(path, html::page(&report)))
@@ -57,6 +57,15 @@ pub fn run(args: &Args, say: &dyn Fn(String)) -> Result<(), Error> {
         eprintln!("saved the report in {}", path.display());
     }
     Ok(())
+}
+
+/// For the end of a run.
+pub fn sum_up(results: &Results, say: &dyn Fn(String)) {
+    print(&Report::new(slice::from_ref(results)), false, say);
+}
+
+fn print(report: &Report, all: bool, say: &dyn Fn(String)) {
+    summary::print(report, all, &|line| say(harmless(&one_line(&line))));
 }
 
 /// The checks that there are, in the order of the views.
@@ -272,27 +281,20 @@ impl<'a> Report<'a> {
 
 impl<'a> Row<'a> {
     fn is_same(&self, pacs: &results::Pacs) -> bool {
-        let same = |pacs: &'a results::Pacs| {
+        fn key(pacs: &results::Pacs) -> impl PartialEq {
+            // Whether the setup is certain can differ from run to run.
+            let setup = pacs.setup.as_ref();
             (
-                &pacs.name,
+                pacs.name,
                 &pacs.addr,
                 &pacs.called_ae,
                 &pacs.calling_ae,
-                &pacs.setup,
+                setup.map(|setup| (&setup.version, &setup.files)),
             )
-        };
-        let results::Pacs {
-            name,
-            addr,
-            called_ae,
-            calling_ae,
-            setup,
-            ..
-        } = pacs;
+        }
         // A PACS that is down doesn't say what it is.
         let implementation = self.implementation.zip(pacs.implementation.as_ref());
-        same(self.pacs) == (name, addr, called_ae, calling_ae, setup)
-            && implementation.is_none_or(|(one, other)| one == other)
+        key(self.pacs) == key(pacs) && implementation.is_none_or(|(one, other)| one == other)
     }
 
     /// Whether there are others with the same name.

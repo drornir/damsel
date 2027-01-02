@@ -166,6 +166,52 @@ pub enum Error {
     #[snafu(display("the command {command:?} failed: {status}"))]
     CommandFailed { command: String, status: ExitStatus },
 
+    #[snafu(display("could not run docker to {doing}"))]
+    RunDocker { doing: String, source: io::Error },
+
+    /// The reason is what docker says.
+    #[snafu(display("docker could not {doing}: {reason}"))]
+    Docker { doing: String, reason: String },
+
+    #[snafu(display("could not read {}, which sets up the PACS", path.display()))]
+    ReadSetup { path: PathBuf, source: io::Error },
+
+    #[snafu(display(
+        "{} is not what this harness was built with, so build the harness again",
+        path.display()
+    ))]
+    OldBuild { path: PathBuf },
+
+    #[snafu(display(
+        "already there, running or not: {pacs}. Someone may still need that, so nothing was \
+         started or deleted. Run `docker compose down -v` in its directory in e2e/pacs to \
+         delete it with all of its images, or add --delete-data"
+    ))]
+    AlreadyThere { pacs: String },
+
+    #[snafu(display("something of {pacs} is still there after it was deleted"))]
+    StillThere { pacs: PacsName },
+
+    #[snafu(display(
+        "could not delete {pacs}, so it may still be running. Delete it with `docker compose \
+         down -v` in e2e/pacs/{pacs}"
+    ))]
+    LeftBehind {
+        pacs: PacsName,
+        #[snafu(source(from(Error, Box::new)))]
+        source: Box<Error>,
+    },
+
+    #[snafu(display("could not get ready for Ctrl-C"))]
+    Signals { source: io::Error },
+
+    /// Most likely a mistake in the harness or in dicom-rs.
+    #[snafu(display("the harness panicked: {message}"))]
+    Panicked { message: String },
+
+    #[snafu(display("{count} of {total} checks did not pass"))]
+    NotAllPassed { count: usize, total: usize },
+
     #[snafu(display("{called_ae} at {addr} kept taking images after the kill command was done"))]
     StillRunning { called_ae: String, addr: String },
 

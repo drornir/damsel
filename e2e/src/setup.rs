@@ -13,37 +13,47 @@ pub struct Setup {
     /// The settings by the name of their file, without comments, health checks and
     /// passwords.
     pub files: BTreeMap<String, String>,
+    /// Whether the harness started the PACS itself, without any data, so that this is what
+    /// ran. Otherwise it's only how `e2e/pacs` would start it.
+    #[serde(default)]
+    pub is_certain: bool,
+}
+
+/// The files that set the PACS up, by their name in its directory, and how the name of its
+/// image or package starts.
+pub fn files(pacs: PacsName) -> (&'static str, &'static [(&'static str, &'static str)]) {
+    match pacs {
+        PacsName::Dcm4chee => (
+            "dcm4che/dcm4chee-arc-psql:",
+            &[(
+                "compose.yaml",
+                include_str!("../pacs/dcm4chee/compose.yaml"),
+            )],
+        ),
+        PacsName::Orthanc => (
+            "orthancteam/orthanc:",
+            &[("compose.yaml", include_str!("../pacs/orthanc/compose.yaml"))],
+        ),
+        PacsName::Dcmqrscp => (
+            "dcmtk=",
+            &[
+                (
+                    "compose.yaml",
+                    include_str!("../pacs/dcmqrscp/compose.yaml"),
+                ),
+                ("Dockerfile", include_str!("../pacs/dcmqrscp/Dockerfile")),
+                (
+                    "dcmqrscp.cfg",
+                    include_str!("../pacs/dcmqrscp/dcmqrscp.cfg"),
+                ),
+            ],
+        ),
+    }
 }
 
 impl Setup {
     pub fn of(pacs: PacsName) -> Self {
-        let (package, files): (_, &[_]) = match pacs {
-            PacsName::Dcm4chee => (
-                "dcm4che/dcm4chee-arc-psql:",
-                &[(
-                    "compose.yaml",
-                    include_str!("../pacs/dcm4chee/compose.yaml"),
-                )],
-            ),
-            PacsName::Orthanc => (
-                "orthancteam/orthanc:",
-                &[("compose.yaml", include_str!("../pacs/orthanc/compose.yaml"))],
-            ),
-            PacsName::Dcmqrscp => (
-                "dcmtk=",
-                &[
-                    (
-                        "compose.yaml",
-                        include_str!("../pacs/dcmqrscp/compose.yaml"),
-                    ),
-                    ("Dockerfile", include_str!("../pacs/dcmqrscp/Dockerfile")),
-                    (
-                        "dcmqrscp.cfg",
-                        include_str!("../pacs/dcmqrscp/dcmqrscp.cfg"),
-                    ),
-                ],
-            ),
-        };
+        let (package, files) = files(pacs);
         let files: BTreeMap<_, _> = files
             .iter()
             .map(|&(name, content)| (name.to_owned(), settings(content)))
@@ -55,6 +65,7 @@ impl Setup {
                 .unwrap_or("unknown")
                 .to_owned(),
             files,
+            is_certain: false,
         }
     }
 }
