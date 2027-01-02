@@ -15,15 +15,15 @@ damsel-storage = { path = "crates/storage" }
 # `[lints] workspace = true`. The reasons, and what lints can't check, are in
 # docs/dev/rust.md.
 #
-# Lint with `mise run clippy`, which fails on warnings. It lets tests do more, where
-# plain `cargo clippy --all-targets` would complain.
+# Lint with `mise run clippy`. It fails on warnings too, and lets tests do more, where
+# plain `cargo clippy --all-targets` would fail.
 
 [workspace.lints.rust]
 unsafe_code = "deny"
 
 [workspace.lints.clippy]
-# The strictest groups. When a lint turns out to be redundant, switch it off here and
-# say why.
+# The strictest groups. They are warnings, because an update of Rust can add to them.
+# When a lint turns out to be redundant, switch it off here and say why.
 pedantic = { level = "warn", priority = -1 }
 nursery = { level = "warn", priority = -1 }
 cargo = { level = "warn", priority = -1 }
@@ -33,39 +33,42 @@ cargo_common_metadata = "allow"
 # syn. `cargo deny` lists the duplicates.
 multiple_crate_versions = "allow"
 
-# The rest is from clippy's restriction group, which isn't meant to be used whole.
+# The rest is mostly from clippy's restriction group, which isn't meant to be used whole.
+# These are our rules, so they are errors, also in plain `cargo clippy`.
 
 # Never panic: bad input must become an error, not a crash. Functions and macros that
 # panic but have no lint of their own are in clippy.toml.
-unwrap_used = "warn"
-expect_used = "warn"
-unwrap_in_result = "warn"
-panic = "warn"
-panic_in_result_fn = "warn"
-todo = "warn"
-unimplemented = "warn"
-unreachable = "warn"
-indexing_slicing = "warn"
-string_slice = "warn"
+unwrap_used = "deny"
+expect_used = "deny"
+unwrap_in_result = "deny"
+panic = "deny"
+panic_in_result_fn = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+indexing_slicing = "deny"
+string_slice = "deny"
+disallowed_macros = "deny"
+disallowed_methods = "deny"
 # These panic when the output is closed.
-print_stdout = "warn"
-print_stderr = "warn"
-dbg_macro = "warn"
+print_stdout = "deny"
+print_stderr = "deny"
+dbg_macro = "deny"
 # Ends every connection, not only the one that failed.
-exit = "warn"
+exit = "deny"
 
 # Handle overflow and division by zero. Use `checked_add` and the like. `pedantic` has
 # the lints against `as` where it changes the value.
-arithmetic_side_effects = "warn"
+arithmetic_side_effects = "deny"
 
 # Don't lose errors.
-let_underscore_must_use = "warn"
-unused_result_ok = "warn"
-map_err_ignore = "warn"
+let_underscore_must_use = "deny"
+unused_result_ok = "deny"
+map_err_ignore = "deny"
 
 # An exception is an `#[expect(lint, reason = "...")]` the maintainer approved.
-allow_attributes = "warn"
-allow_attributes_without_reason = "warn"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
 
 [profile.release]
 # Overflow that the lints missed panics, instead of giving a wrong number.
