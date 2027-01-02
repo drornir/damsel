@@ -6,7 +6,7 @@ to run on Kubernetes.
 Damsel is at the very beginning: there are no DICOM features yet.
 
 > [!NOTE]
-> I use AI heavily in this project, for code, docs and planning.
+> AI is used heavily in this project, for code, docs and planning.
 
 ## Layout
 
