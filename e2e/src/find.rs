@@ -176,7 +176,7 @@ pub fn find(pacs: &Pacs, query: &Query) -> Result<Answers, Error> {
 #[derive(Debug, Clone)]
 pub struct Object {
     pub level: Level,
-    /// Identifies it by UID, such as "study 2.25.1".
+    /// Identifies it by UID, such as "study 2.25.1", and says which real image it is.
     pub name: String,
     pub attributes: BTreeMap<Tag, String>,
 }
@@ -205,16 +205,18 @@ pub fn objects<'a>(level: Level, images: impl IntoIterator<Item = &'a Image>) ->
                 // The same in all of them.
                 tag => value(images[0], tag),
             };
+            let kind = images[0].kind.map(|kind| format!(" ({kind})"));
+            let kind = kind.unwrap_or_default();
             Object {
                 level,
                 name: match level {
                     Level::Patient => {
                         let study = value(images[0], tags::STUDY_INSTANCE_UID);
-                        format!("the patient of study {study}")
+                        format!("the patient of study {study}{kind}")
                     }
-                    Level::Study => format!("study {unique_key}"),
-                    Level::Series => format!("series {unique_key}"),
-                    Level::Image => format!("image {unique_key}"),
+                    Level::Study => format!("study {unique_key}{kind}"),
+                    Level::Series => format!("series {unique_key}{kind}"),
+                    Level::Image => images[0].to_string(),
                 },
                 attributes: level
                     .attributes()
@@ -227,11 +229,15 @@ pub fn objects<'a>(level: Level, images: impl IntoIterator<Item = &'a Image>) ->
 }
 
 /// Whether a PACS should return an object for these keys (DICOM PS3.4, C.2.2.2).
-pub fn matches(keys: &[(Tag, String)], object: &Object) -> bool {
+/// `unknown_matches` is for an object that has no value to match a key with.
+pub fn matches(keys: &[(Tag, String)], object: &Object, unknown_matches: bool) -> bool {
     keys.iter().all(|(tag, key)| {
         let Some(value) = object.attributes.get(tag) else {
             return false;
         };
+        if value.is_empty() {
+            return unknown_matches;
+        }
         match vr(*tag) {
             VR::DA => match key.split_once('-') {
                 // Dates sort like text. Both ends are included.

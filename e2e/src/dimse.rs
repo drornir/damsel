@@ -10,24 +10,25 @@ use std::{
 
 use dicom_core::{DataElement, PrimitiveValue, Tag, VR};
 use dicom_dictionary_std::{tags, uids};
+use dicom_encoding::TransferSyntax;
 use dicom_object::InMemDicomObject;
-use dicom_transfer_syntax_registry::entries::IMPLICIT_VR_LITTLE_ENDIAN;
 use dicom_ul::{
     ClientAssociation, ClientAssociationOptions, Pdu, association,
     pdu::{PDataValue, PDataValueType},
 };
-use snafu::{ResultExt, ensure};
+use snafu::{OptionExt, ResultExt, ensure};
 
 use crate::{
-    TIMEOUT, charset,
+    TIMEOUT,
+    charset::{self, IMPLICIT_VR_LITTLE_ENDIAN},
     error::{AbortedSnafu, EncodeSnafu, Error, ProtocolSnafu, ReadReplySnafu, TimeoutSnafu},
     pacs::Pacs,
 };
 
-/// An association for a single SOP class.
 pub struct Association<'a> {
     pacs: &'a Pacs,
-    sop_class: &'static str,
+    /// If there are several, only how many.
+    sop_class: String,
     inner: ClientAssociation<TcpStream>,
     /// Of the last request.
     message_id: u16,
@@ -40,17 +41,37 @@ pub struct Reply {
     pub dataset: Option<InMemDicomObject>,
 }
 
-/// Opens an association, and releases it once `talk` is done.
+/// Opens an association for a single SOP class, and releases it once `talk` is done.
 pub fn associate<T>(
     pacs: &Pacs,
-    sop_class: &'static str,
+    sop_class: &str,
     talk: impl FnOnce(&mut Association) -> Result<T, Error>,
 ) -> Result<T, Error> {
-    let inner = ClientAssociationOptions::new()
+    // The one transfer syntax that every PACS has to support.
+    associate_for(pacs, &[(sop_class, uids::IMPLICIT_VR_LITTLE_ENDIAN)], talk)
+}
+
+/// Opens an association for several pairs of a SOP class and a transfer syntax. The
+/// PACS may turn down some of them.
+pub fn associate_for<T>(
+    pacs: &Pacs,
+    contexts: &[(&str, &str)],
+    talk: impl FnOnce(&mut Association) -> Result<T, Error>,
+) -> Result<T, Error> {
+    let mut sop_classes: Vec<_> = contexts.iter().map(|&(sop_class, _)| sop_class).collect();
+    sop_classes.dedup();
+    let sop_class = &match sop_classes[..] {
+        [sop_class] => sop_class.to_owned(),
+        _ => format!("{} SOP classes", sop_classes.len()),
+    };
+    let options = ClientAssociationOptions::new()
         .calling_ae_title(&pacs.calling_ae)
-        .called_ae_title(&pacs.called_ae)
-        // The one transfer syntax that every PACS has to support.
-        .with_presentation_context(sop_class, vec![uids::IMPLICIT_VR_LITTLE_ENDIAN])
+        .called_ae_title(&pacs.called_ae);
+    let inner = contexts
+        .iter()
+        .fold(options, |options, &(sop_class, transfer_syntax)| {
+            options.with_presentation_context(sop_class, vec![transfer_syntax])
+        })
         .connection_timeout(TIMEOUT)
         .read_timeout(TIMEOUT)
         .write_timeout(TIMEOUT)
@@ -58,7 +79,7 @@ pub fn associate<T>(
         .map_err(|source| association_error(pacs, sop_class, "opening the association", source))?;
     let mut association = Association {
         pacs,
-        sop_class,
+        sop_class: sop_class.clone(),
         inner,
         message_id: 0,
         fragments: VecDeque::new(),
@@ -80,9 +101,46 @@ pub fn associate<T>(
 }
 
 impl Association<'_> {
-    /// Sends a request. `command` holds what is specific to this kind of request.
+    /// Whether the PACS takes this SOP class in this transfer syntax.
+    pub fn accepts(&self, sop_class: &str, transfer_syntax: &str) -> bool {
+        self.context_id(sop_class, transfer_syntax).is_some()
+    }
+
+    fn context_id(&self, sop_class: &str, transfer_syntax: &str) -> Option<u8> {
+        let mut contexts = self.inner.presentation_contexts().iter();
+        contexts
+            .find(|context| {
+                context.abstract_syntax == sop_class && context.transfer_syntax == transfer_syntax
+            })
+            .map(|context| context.id)
+    }
+
+    /// Sends a request on an association for a single SOP class. `command` holds what
+    /// is specific to this kind of request.
     pub fn send(
         &mut self,
+        command_field: u16,
+        command: &[(Tag, &str)],
+        dataset: &InMemDicomObject,
+        doing: &str,
+    ) -> Result<(), Error> {
+        let sop_class = self.sop_class.clone();
+        self.send_as(
+            &sop_class,
+            &IMPLICIT_VR_LITTLE_ENDIAN,
+            command_field,
+            command,
+            dataset,
+            doing,
+        )
+    }
+
+    /// Sends a request for one of the SOP classes and transfer syntaxes of the
+    /// association.
+    pub fn send_as(
+        &mut self,
+        sop_class: &str,
+        transfer_syntax: &TransferSyntax,
         command_field: u16,
         command: &[(Tag, &str)],
         dataset: &InMemDicomObject,
@@ -93,7 +151,7 @@ impl Association<'_> {
         let uid = |tag, value: &str| DataElement::new(tag, VR::UI, PrimitiveValue::from(value));
         let command = InMemDicomObject::command_from_element_iter(
             [
-                uid(tags::AFFECTED_SOP_CLASS_UID, self.sop_class),
+                uid(tags::AFFECTED_SOP_CLASS_UID, sop_class),
                 number(tags::COMMAND_FIELD, command_field),
                 number(tags::MESSAGE_ID, self.message_id),
                 number(tags::PRIORITY, 0),              // medium
@@ -104,13 +162,17 @@ impl Association<'_> {
         );
         let mut data = Vec::new();
         command
-            .write_dataset_with_ts(&mut data, &IMPLICIT_VR_LITTLE_ENDIAN.erased())
+            .write_dataset_with_ts(&mut data, &IMPLICIT_VR_LITTLE_ENDIAN)
             .context(EncodeSnafu { doing })?;
-        let dataset = charset::encode(dataset, doing)?;
+        let dataset = charset::encode(dataset, transfer_syntax, doing)?;
 
-        // We proposed a single context, and there is no association unless it was
-        // accepted.
-        let presentation_context_id = self.inner.presentation_contexts()[0].id;
+        let presentation_context_id =
+            self.context_id(sop_class, transfer_syntax.uid())
+                .context(ProtocolSnafu {
+                    called_ae: &self.pacs.called_ae,
+                    doing,
+                    problem: "it chose a transfer syntax that it wasn't offered",
+                })?;
         self.inner
             .send(&Pdu::PData {
                 data: vec![PDataValue {
@@ -120,7 +182,7 @@ impl Association<'_> {
                     data,
                 }],
             })
-            .map_err(|source| association_error(self.pacs, self.sop_class, doing, source))?;
+            .map_err(|source| association_error(self.pacs, &self.sop_class, doing, source))?;
         let mut writer = self.inner.send_pdata(presentation_context_id);
         writer
             .write_all(&dataset)
@@ -132,11 +194,9 @@ impl Association<'_> {
     pub fn receive(&mut self, doing: &str) -> Result<Reply, Error> {
         let called_ae = &self.pacs.called_ae;
         let command = self.receive_part(&PDataValueType::Command, doing)?;
-        let command = InMemDicomObject::read_dataset_with_ts(
-            &command[..],
-            &IMPLICIT_VR_LITTLE_ENDIAN.erased(),
-        )
-        .context(ReadReplySnafu { called_ae, doing })?;
+        let command =
+            InMemDicomObject::read_dataset_with_ts(&command[..], &IMPLICIT_VR_LITTLE_ENDIAN)
+                .context(ReadReplySnafu { called_ae, doing })?;
         let number = |tag| {
             command
                 .get(tag)
@@ -178,7 +238,7 @@ impl Association<'_> {
         loop {
             let Some(fragment) = self.fragments.pop_front() else {
                 let pdu = self.inner.receive().map_err(|source| {
-                    association_error(self.pacs, self.sop_class, doing, source)
+                    association_error(self.pacs, &self.sop_class, doing, source)
                 })?;
                 match pdu {
                     Pdu::PData { data } => self.fragments.extend(data),

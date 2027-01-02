@@ -36,6 +36,10 @@ pub struct Pacs {
     /// and leaves out of its answers. DICOM PS3.4, C.2.2.1.3 allows that, for optional
     /// keys only.
     pub unsupported_keys: &'static [(Level, Tag)],
+    /// Accepted difference if false: a query for, say, a study ID leaves out studies
+    /// that have none. DICOM PS3.4, C.2.2.1.2 says that an unknown value matches
+    /// whatever the query asks for.
+    pub unknown_matches: bool,
 }
 
 impl Pacs {
@@ -51,6 +55,9 @@ impl Pacs {
             addr: addr.to_owned(),
             called_ae: called_ae.to_owned(),
             calling_ae: "DAMSEL_E2E".to_owned(),
+            unknown_matches: match name {
+                PacsName::Dcm4chee | PacsName::Orthanc | PacsName::Dcmqrscp => false,
+            },
             unsupported_keys: match name {
                 PacsName::Dcm4chee | PacsName::Orthanc => &[],
                 // Seen with DCMTK 3.6.9 and 3.7.0.

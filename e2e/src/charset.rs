@@ -3,17 +3,26 @@
 //! dicom-rs converts text by itself, except when Specific Character Set has several
 //! values. Japanese in ISO 2022 always does, so that one is converted here.
 
+use std::sync::LazyLock;
+
 use dicom_core::{DataElement, PrimitiveValue, Tag, VR, header::Header};
 use dicom_dictionary_std::tags;
-use dicom_encoding::text::{EncodeTextError, SpecificCharacterSet, TextCodec};
+use dicom_encoding::{
+    TransferSyntax,
+    text::{EncodeTextError, SpecificCharacterSet, TextCodec},
+};
 use dicom_object::{InMemDicomObject, mem::InMemElement};
-use dicom_transfer_syntax_registry::entries::IMPLICIT_VR_LITTLE_ENDIAN;
+use dicom_transfer_syntax_registry::entries;
 use snafu::{OptionExt, ResultExt};
 
 use crate::{
     error::{CharsetSnafu, EncodeSnafu, EncodeTextSnafu, Error, ReadReplySnafu},
     pacs::Pacs,
 };
+
+/// The transfer syntax of everything but real images.
+pub static IMPLICIT_VR_LITTLE_ENDIAN: LazyLock<TransferSyntax> =
+    LazyLock::new(|| entries::IMPLICIT_VR_LITTLE_ENDIAN.erased());
 
 pub const UTF_8: &str = "ISO_IR 192";
 pub const HEBREW: &str = "ISO_IR 138";
@@ -56,8 +65,11 @@ pub fn text(dataset: &InMemDicomObject, tag: Tag) -> Option<String> {
     Some(values.join("\\"))
 }
 
-/// Encodes a dataset in Implicit VR Little Endian.
-pub fn encode(dataset: &InMemDicomObject, doing: &str) -> Result<Vec<u8>, Error> {
+pub fn encode(
+    dataset: &InMemDicomObject,
+    transfer_syntax: &TransferSyntax,
+    doing: &str,
+) -> Result<Vec<u8>, Error> {
     let converted = match conversion(dataset, doing)? {
         Conversion::Needed(codec) => Some(
             convert(dataset, |text| encode_iso_2022(&codec, text))
@@ -69,7 +81,7 @@ pub fn encode(dataset: &InMemDicomObject, doing: &str) -> Result<Vec<u8>, Error>
     converted
         .as_ref()
         .unwrap_or(dataset)
-        .write_dataset_with_ts(&mut bytes, &IMPLICIT_VR_LITTLE_ENDIAN.erased())
+        .write_dataset_with_ts(&mut bytes, transfer_syntax)
         .context(EncodeSnafu { doing })?;
     Ok(bytes)
 }
@@ -77,9 +89,8 @@ pub fn encode(dataset: &InMemDicomObject, doing: &str) -> Result<Vec<u8>, Error>
 /// Decodes a dataset that the PACS sent in Implicit VR Little Endian.
 pub fn decode(bytes: &[u8], pacs: &Pacs, doing: &str) -> Result<InMemDicomObject, Error> {
     let called_ae = &pacs.called_ae;
-    let dataset =
-        InMemDicomObject::read_dataset_with_ts(bytes, &IMPLICIT_VR_LITTLE_ENDIAN.erased())
-            .context(ReadReplySnafu { called_ae, doing })?;
+    let dataset = InMemDicomObject::read_dataset_with_ts(bytes, &IMPLICIT_VR_LITTLE_ENDIAN)
+        .context(ReadReplySnafu { called_ae, doing })?;
     match conversion(&dataset, doing)? {
         Conversion::Done => Ok(dataset),
         Conversion::Needed(codec) => Ok(convert(&dataset, |text| {

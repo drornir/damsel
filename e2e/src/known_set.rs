@@ -1,13 +1,22 @@
-//! The images we send: a few fake patients with several studies and series each. They
-//! are the same every time, except for their UIDs, patient IDs and accession numbers.
+//! The images we send: a few fake patients with several studies and series each, and
+//! real images. They are the same every time, except for their UIDs and patient IDs,
+//! and the accession numbers of the fake ones.
+
+use std::fmt;
 
 use dicom_core::{DataElement, PrimitiveValue, VR};
 use dicom_dictionary_std::{tags, uids};
+use dicom_encoding::TransferSyntax;
 use dicom_object::InMemDicomObject;
 use uuid::Uuid;
 
-use crate::{charset, store::is_warning};
+use crate::{
+    charset::{self, text as text_of},
+    real_images::{RealImage, freshen},
+    store::is_warning,
+};
 
+/// Of the fake images.
 pub const SOP_CLASS: &str = uids::SECONDARY_CAPTURE_IMAGE_STORAGE;
 
 /// Width and height in pixels.
@@ -23,7 +32,15 @@ pub struct KnownSet {
 #[derive(Clone)]
 pub struct Image {
     pub instance_uid: String,
+    pub sop_class: String,
     pub dataset: InMemDicomObject,
+    /// The one to send it in.
+    pub transfer_syntax: &'static TransferSyntax,
+    /// What kind of real image it is, if it is one.
+    pub kind: Option<&'static str>,
+    /// Whether the PACS turned down the SOP class or the transfer syntax when we wanted
+    /// to store the image, so that it wasn't sent.
+    pub is_turned_down: bool,
     /// The status that the PACS replied with when we stored the image.
     pub reply: Option<u16>,
 }
@@ -33,6 +50,14 @@ impl Image {
     pub fn is_confirmed(&self) -> bool {
         self.reply
             .is_some_and(|status| status == 0 || is_warning(status))
+    }
+}
+
+/// Identifies it by UID, such as "image 2.25.1", and says which real image it is.
+impl fmt::Display for Image {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "image {}", self.instance_uid)?;
+        self.kind.map_or(Ok(()), |kind| write!(f, " ({kind})"))
     }
 }
 
@@ -173,6 +198,26 @@ impl KnownSet {
             images,
         }
     }
+
+    pub fn add_real(&mut self, originals: Vec<RealImage>) {
+        let prefix = self.patient_ids.trim_end_matches('*');
+        self.images.extend(freshen(originals, prefix));
+    }
+}
+
+impl From<RealImage> for Image {
+    fn from(image: RealImage) -> Self {
+        let uid = |tag| text_of(&image.dataset, tag).unwrap_or_default();
+        Self {
+            instance_uid: uid(tags::SOP_INSTANCE_UID),
+            sop_class: uid(tags::SOP_CLASS_UID),
+            transfer_syntax: image.transfer_syntax,
+            kind: Some(image.kind),
+            is_turned_down: false,
+            reply: None,
+            dataset: image.dataset,
+        }
+    }
 }
 
 type Element = DataElement<InMemDicomObject>;
@@ -203,7 +248,11 @@ impl Image {
         ]));
         Self {
             instance_uid,
+            sop_class: SOP_CLASS.to_owned(),
             dataset,
+            transfer_syntax: &charset::IMPLICIT_VR_LITTLE_ENDIAN,
+            kind: None,
+            is_turned_down: false,
             reply: None,
         }
     }

@@ -17,3 +17,9 @@ under `exceptions`, such as CC0, which grants no patent rights.
 - No copying or translating GPL code.
 - Don't read GPL source while writing Damsel code. Work from the DICOM standard.
 - Running GPL programs as separate processes or containers is fine.
+
+## Test images
+
+Real images must be public, de-identified by their publisher, and under a license that
+allows any use, such as CC BY. They stay out of the repository: the harness downloads
+them. Each needs its credit in [real-images.txt](../../e2e/real-images.txt).

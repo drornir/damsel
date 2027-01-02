@@ -134,7 +134,7 @@ pub fn check<'a>(
         keys.retain(|(tag, _)| !pacs.unsupported_keys.contains(&(query.level, *tag)));
         let expected = objects(query.level, images.clone())
             .into_iter()
-            .filter(|object| matches(&keys, object))
+            .filter(|object| matches(&keys, object, pacs.unknown_matches))
             .collect();
         compare(pacs, query.level, expected, &answers.answers)
             .into_iter()

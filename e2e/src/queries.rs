@@ -30,7 +30,7 @@ const NAMES: [(&str, &str, Option<&str>); 7] = [
     ("NOBODY^*", "a name that nobody has", None),
 ];
 
-const STUDY_KEYS: [(Tag, &str); 9] = [
+const STUDY_KEYS: [(Tag, &str); 10] = [
     (tags::STUDY_DATE, "20211130"),
     // Both ends are the dates of studies.
     (tags::STUDY_DATE, "20190314-20211130"),
@@ -40,7 +40,8 @@ const STUDY_KEYS: [(Tag, &str); 9] = [
     (tags::STUDY_ID, "2"),
     (tags::MODALITIES_IN_STUDY, "CT"),
     (tags::MODALITIES_IN_STUDY, "PT"),
-    (tags::MODALITIES_IN_STUDY, "US"), // none
+    (tags::MODALITIES_IN_STUDY, "US"), // only real images
+    (tags::MODALITIES_IN_STUDY, "XA"), // none
 ];
 
 /// Queries about the confirmed images of the set.
@@ -85,7 +86,6 @@ pub fn all(set: &KnownSet) -> Vec<Query> {
     for study in &studies {
         queries.push(within(study, "all series", Level::Series, None));
         for modality in ["CT", "US"] {
-            // There is no US in any study.
             queries.push(within(
                 study,
                 &format!("{modality} series"),
