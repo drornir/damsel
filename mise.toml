@@ -7,6 +7,8 @@ task.run_auto_install = false
 
 [tools]
 cargo-deny = "0.22.3"
+# Optional: only the agent hooks use it, and any recent python3 works.
+python = "3.14"
 
 [tasks.fmt]
 run = "cargo fmt --all --check"
