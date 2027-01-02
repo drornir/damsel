@@ -116,7 +116,7 @@ fn run_harness(addr: &str, args: &[&str]) -> Run {
             matches!(outcome, Outcome::CouldNotFinish { .. }),
             "{outcome:?}"
         );
-        lines.borrow_mut().push(line);
+        lines.borrow_mut().push(plain(&line));
     });
     Run {
         lines: lines.into_inner(),
@@ -428,7 +428,7 @@ fn hides_trial_ids() {
         what: "it".to_owned(),
     };
     let lines = RefCell::new(Vec::new());
-    let say = |line| lines.borrow_mut().push(line);
+    let say = |line: String| lines.borrow_mut().push(plain(&line));
     let mut output = Output::new(&pacs, &say);
     output.wrong(vec![Difference { doing, problem }]);
     let result = output.finish();

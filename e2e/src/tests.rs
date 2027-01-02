@@ -41,6 +41,15 @@ use known_set::{Image, new_uid};
 use pacs::AcceptedKind;
 use saved::Dir;
 
+/// The line without our own colors. Any other code stays in it, and nothing expects one.
+fn plain(line: &str) -> String {
+    let styles = [color::GOOD, color::BAD, color::UNKNOWN, color::LESS];
+    let codes = styles
+        .iter()
+        .flat_map(|it| [it.to_string(), format!("{it:#}")]);
+    codes.fold(line.to_owned(), |line, code| line.replace(&code, ""))
+}
+
 type Association = ServerAssociation<TcpStream>;
 
 /// Takes associations, one at a time, and hands them to `behave`.

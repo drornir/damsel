@@ -9,11 +9,13 @@ mod summary;
 
 use std::{fmt, fs, path::PathBuf, slice};
 
+use anstyle::Style;
 use clap::ValueEnum;
 use jiff::Timestamp;
 use snafu::ResultExt;
 
 use crate::{
+    color::{BAD, GOOD, UNKNOWN},
     crash,
     error::{Error, SaveReportSnafu},
     pacs::{AcceptedKind, PacsName},
@@ -49,7 +51,7 @@ pub fn run(args: &Args, say: &dyn Fn(String)) -> Result<(), Error> {
     let results = args.files.iter().map(|path| Results::read(path));
     let results = results.collect::<Result<Vec<_>, _>>()?;
     let report = Report::new(&results);
-    print(&report, args.all, say);
+    summary::print(&report, args.all, say);
     if let Some(path) = &args.html {
         let dir = path.parent().map_or(Ok(()), fs::create_dir_all);
         dir.and_then(|()| fs::write(path, html::page(&report)))
@@ -61,11 +63,7 @@ pub fn run(args: &Args, say: &dyn Fn(String)) -> Result<(), Error> {
 
 /// For the end of a run.
 pub fn sum_up(results: &Results, say: &dyn Fn(String)) {
-    print(&Report::new(slice::from_ref(results)), false, say);
-}
-
-fn print(report: &Report, all: bool, say: &dyn Fn(String)) {
-    summary::print(report, all, &|line| say(harmless(&one_line(&line))));
+    summary::print(&Report::new(slice::from_ref(results)), false, say);
 }
 
 /// The checks that there are, in the order of the views.
@@ -115,12 +113,21 @@ pub enum Status {
 }
 
 impl Status {
-    fn of(check: &Check) -> Self {
+    pub fn of(check: &Check) -> Self {
         match check.outcome {
             Outcome::Passed if check.problems.is_empty() => Self::Passed,
             Outcome::Passed | Outcome::Failed => Self::Failed,
             Outcome::CouldNotFinish { .. } => Self::CouldNotFinish,
             Outcome::CouldNotRun { .. } => Self::CouldNotRun,
+        }
+    }
+
+    /// For the terminal.
+    pub fn style(self) -> Style {
+        match self {
+            Self::Failed => BAD,
+            Self::CouldNotFinish | Self::CouldNotRun | Self::NotRun => UNKNOWN,
+            Self::Passed => GOOD,
         }
     }
 }

@@ -19,10 +19,11 @@ use signal_hook::{
     consts::{SIGHUP, SIGINT, SIGTERM},
     iterator::Signals,
 };
-use snafu::{Report, ResultExt, ensure};
+use snafu::{ResultExt, ensure};
 
 use crate::{
     Check, Crashes, Loads, Options, Single, check_name,
+    color::{Colors, PLAIN, paint},
     control::{Compose, Deploy},
     default_path,
     error::{
@@ -33,7 +34,7 @@ use crate::{
     output::Output,
     pacs::{Pacs, PacsName},
     perform,
-    private::Private,
+    private::{Private, Text},
     progress::{Now, Progress, describe},
     real_images,
     receive::Receiver,
@@ -63,13 +64,14 @@ pub fn execute(
     args: &Args,
     options: &Options,
     path: Option<PathBuf>,
+    colors: Colors,
 ) -> Result<(), Error> {
     let (path, shown_path) = match path {
         Some(path) => (path.clone(), path),
         None => default_path("all"),
     };
     let deploys: Vec<_> = chosen(names).map(Compose::new).collect();
-    let run = Arc::new(Run::new(Progress::standard(), path, shown_path));
+    let run = Arc::new(Run::new(Progress::standard(colors), path, shown_path));
     let stopped = run.clone();
     let mut signals = Signals::new([SIGINT, SIGTERM, SIGHUP]).context(SignalsSnafu)?;
     thread::spawn(move || {
@@ -136,7 +138,7 @@ impl<D: Deploy + Clone> Run<D> {
             state.progress.note(&note);
         }
         if let Err(error) = state.delete() {
-            state.progress.note(&Report::from_error(error).to_string());
+            state.progress.error(&error);
         }
         state.progress.end();
         let path = self.shown_path.display();
@@ -191,7 +193,7 @@ impl<D: Deploy + Clone> Run<D> {
             let mut state = self.lock();
             let deleted = state.delete();
             if let Err(error) = &deleted {
-                state.progress.note(&Report::from_error(error).to_string());
+                state.progress.error(error);
             }
             ended = ended.and(deleted);
         }
@@ -334,7 +336,7 @@ impl<D: Deploy + Clone> Run<D> {
     fn save(&self, results: &Results) -> Result<(), Error> {
         let mut state = self.lock();
         results.save(&self.path).inspect_err(|error| {
-            state.progress.note(&Report::from_error(error).to_string());
+            state.progress.error(error);
         })
     }
 }
@@ -379,18 +381,25 @@ fn is_passed(check: &results::Check) -> bool {
     check.outcome == Outcome::Passed
 }
 
+/// For the terminal.
 fn outcome(check: &results::Check) -> String {
-    let (what, error) = match &check.outcome {
-        Outcome::Passed => return format!("passed in {:.0} s", check.seconds),
+    let (what, more) = match &check.outcome {
+        Outcome::Passed => ("passed", format!(" in {:.0} s", check.seconds)),
         Outcome::Failed => {
             let problems = check.problems.len();
-            return format!("failed in {:.0} s, problems: {problems}", check.seconds);
+            let more = format!(" in {:.0} s, problems: {problems}", check.seconds);
+            ("failed", more)
         }
-        Outcome::CouldNotFinish { error } => ("could not finish", error),
-        Outcome::CouldNotRun { error } => ("could not run", error),
+        Outcome::CouldNotFinish { error } => ("could not finish", because(error)),
+        Outcome::CouldNotRun { error } => ("could not run", because(error)),
     };
+    let what = paint(report::Status::of(check).style(), what);
+    format!("{what}{}", paint(PLAIN, &more))
+}
+
+fn because(error: &[Text]) -> String {
     let error = Vec::from_iter(error.iter().map(ToString::to_string));
-    format!("{what}: {}", error.join(": "))
+    format!(": {}", error.join(": "))
 }
 
 fn message(panic: &(dyn Any + Send)) -> String {

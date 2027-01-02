@@ -367,7 +367,7 @@ pub fn listen(
     check: impl FnOnce(&mut Output) -> Result<(), Error>,
 ) -> Said {
     let lines = RefCell::new(Vec::new());
-    let say = |line| lines.borrow_mut().push(line);
+    let say = |line: String| lines.borrow_mut().push(plain(&line));
     let mut output = Output::new(pacs, &say);
     let result = check(&mut output);
     let check = saved::save_check(output, settings, &result);

@@ -33,7 +33,7 @@ fn views(files: &[Results], options: &[&str]) -> (Vec<String>, String) {
     args.extend(["--html".to_owned(), page.to_str().unwrap().to_owned()]);
     let lines = RefCell::new(Vec::new());
     let args = parse(args.into_iter().map(OsString::from)).unwrap();
-    execute(args, &|line| lines.borrow_mut().push(line)).unwrap();
+    execute(args, &|line| lines.borrow_mut().push(plain(&line))).unwrap();
     (lines.into_inner(), fs::read_to_string(page).unwrap())
 }
 
@@ -607,6 +607,35 @@ fn passes_only_if_everything_did() {
     let (lines, page) = views(&[nothing], &[]);
     assert!(lines.contains(&"There are no results.".to_owned()));
     assert!(page.contains(r#"<p class="verdict not-run">"#));
+}
+
+/// Red for what is wrong, green for what is good, and yellow for what nobody knows.
+#[test]
+fn colors_how_each_check_ended() {
+    let mut checks = all_passed();
+    checks[1].outcome = Outcome::Failed;
+    checks[1].problems = problems(vec![finding("it", value(tags::STUDY_ID, "1", "2"))]);
+    checks.pop();
+    let lines = RefCell::new(Vec::new());
+    let say = |line| lines.borrow_mut().push(line);
+    report::sum_up(&results_of(checks), &say);
+    let lines = lines.into_inner();
+    let [red, green, yellow] =
+        [31, 32, 33].map(|color| move |text: &str| format!("\u{1b}[{color}m{text}\u{1b}[0m"));
+    let (failed, passed) = (red("FAILED"), green("passed"));
+    let not_run = yellow("not run");
+    let expected = [
+        "         store   find    move    crash   load".to_owned(),
+        format!("orthanc  {passed}  {failed}  {passed}  {passed}  {not_run}"),
+        String::new(),
+        red("Of 5 checks, 1 failed, 1 was not run and 3 passed."),
+        String::new(),
+        format!("orthanc find: {failed}, 1 problem of 1 kind"),
+    ];
+    assert_eq!(lines[..6], expected);
+    assert!(lines[6].starts_with("\u{1b}[31m  1x "), "{}", lines[6]);
+    let others = lines[7..].iter();
+    assert!(others.clone().count() > 3 && others.clone().all(|line| *line == plain(line)));
 }
 
 /// Puts the same text wherever a file may have any.

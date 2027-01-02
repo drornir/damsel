@@ -5,10 +5,12 @@ use std::{
     time::Instant,
 };
 
+use anstyle::Style;
 use jiff::Timestamp;
 use snafu::ensure;
 
 use crate::{
+    color::{BAD, PLAIN, paint},
     compare::{Difference, Finding},
     error::{DifferencesSnafu, Error},
     find::Name,
@@ -78,12 +80,17 @@ impl<'a> Output<'a> {
     }
 
     pub fn say(&self, what: &str) {
+        self.say_in(PLAIN, what);
+    }
+
+    fn say_in(&self, style: Style, what: &str) {
         let about = match self.stage {
             Some(Stage::Scanners(1)) => "1 scanner: ".to_owned(),
             Some(Stage::Scanners(number)) => format!("{number} scanners: "),
             _ => String::new(),
         };
         let what = self.private.without_patients(what);
+        let what = paint(style, &what);
         (self.say)(format!("{}: {about}{what}", self.heading));
     }
 
@@ -99,8 +106,8 @@ impl<'a> Output<'a> {
         }
         for (times, message) in groups.into_values() {
             match times {
-                1 => self.say(&message),
-                _ => self.say(&format!("{times} times, such as: {message}")),
+                1 => self.say_in(BAD, &message),
+                _ => self.say_in(BAD, &format!("{times} times, such as: {message}")),
             }
         }
     }

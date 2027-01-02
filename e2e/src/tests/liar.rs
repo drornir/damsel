@@ -270,7 +270,7 @@ fn run_against(fault: Fault, check: Check, accepted: &Pacs) -> (Vec<String>, Res
         for (uid, number) in &numbers {
             line = line.replace(uid, number);
         }
-        lines.borrow_mut().push(line);
+        lines.borrow_mut().push(plain(&line));
     };
     let mut output = Output::new(&pacs, &say);
     let result = run(&pacs, check, receiver, set, &mut output);

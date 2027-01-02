@@ -23,6 +23,9 @@ disallowed_macros = "allow"
 disallowed_methods = "allow"
 
 [dependencies]
+# clap needs these two as well.
+anstream = "1"
+anstyle = "1"
 clap = { version = "4.6", features = ["derive"] }
 # The harness talks DICOM with dicom-rs and never with crates/dimse, so that it can't
 # share a networking bug with Damsel and miss it.
@@ -35,6 +38,8 @@ dicom-ul = "0.10.1"
 jiff = { version = "1", default-features = false, features = ["std", "serde"] }
 # The HTML report. It escapes every value, and the compiler checks the markup.
 maud = "0.28"
+# For the width of the terminal.
+rustix = { version = "1", features = ["termios"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = "0.11"
@@ -43,3 +48,6 @@ signal-hook = "0.4"
 snafu = "0.9"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 uuid = { version = "1.30", features = ["v4"] }
+
+[dev-dependencies]
+rustix = { version = "1", features = ["pty"] }

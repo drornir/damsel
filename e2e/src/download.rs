@@ -95,7 +95,7 @@ fn fetch_one(file: &File, cache: &Path) -> Result<Vec<u8>, Error> {
         Ok(content) => match file.problem(&content) {
             None => return Ok(content),
             Some(problem) => {
-                println!("the cached copy of {name} is damaged: it has {problem}");
+                eprintln!("the cached copy of {name} is damaged: it has {problem}");
                 remove(&path)?;
             }
         },
@@ -103,7 +103,7 @@ fn fetch_one(file: &File, cache: &Path) -> Result<Vec<u8>, Error> {
         Err(source) => return Err(source).context(CacheSnafu { path }),
     }
 
-    println!("downloading {name} ({} bytes)", file.size);
+    eprintln!("downloading {name} ({} bytes)", file.size);
     // Under another name until it's known to be right.
     let download = cache.join(format!("{}.part", Uuid::new_v4()));
     let content = download_to(file, &download).and_then(|()| {
