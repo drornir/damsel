@@ -2,24 +2,26 @@
 //! on demand.
 
 use std::{
+    fs,
     net::{TcpListener, TcpStream},
     thread::{self, JoinHandle},
 };
 
 use dicom_core::{DataElement, PrimitiveValue, Tag, VR, header::Header};
 use dicom_dictionary_std::{tags, uids};
-use dicom_object::InMemDicomObject;
-use dicom_transfer_syntax_registry::entries::IMPLICIT_VR_LITTLE_ENDIAN;
+use dicom_encoding::{TransferSyntax, TransferSyntaxIndex};
+use dicom_object::{FileMetaTableBuilder, InMemDicomObject};
+use dicom_transfer_syntax_registry::TransferSyntaxRegistry;
 use dicom_ul::{
     Pdu, ServerAssociation, ServerAssociationOptions,
     pdu::{PDataValue, PDataValueType},
 };
 
 use super::*;
-use charset::{HEBREW, JAPANESE, UTF_8, text};
+use charset::{HEBREW, IMPLICIT_VR_LITTLE_ENDIAN, JAPANESE, UTF_8, text};
 use compare::{Difference, Problem, check};
 use find::{Level, Object, Query, matches, objects};
-use known_set::Image;
+use known_set::{Image, new_uid};
 
 type Association = ServerAssociation<TcpStream>;
 
@@ -46,6 +48,7 @@ fn fake_pacs_once(behave: impl FnOnce(Association) + Send + 'static) -> (Pacs, J
 fn accept(socket: TcpStream) -> Association {
     ServerAssociationOptions::new()
         .accept_any()
+        .with_transfer_syntax(uids::IMPLICIT_VR_LITTLE_ENDIAN)
         .with_abstract_syntax(known_set::SOP_CLASS)
         .with_abstract_syntax(uids::PATIENT_ROOT_QUERY_RETRIEVE_INFORMATION_MODEL_FIND)
         .with_abstract_syntax(uids::STUDY_ROOT_QUERY_RETRIEVE_INFORMATION_MODEL_FIND)
@@ -58,6 +61,7 @@ fn pacs(addr: String) -> Pacs {
         addr,
         called_ae: "FAKE".to_owned(),
         unsupported_keys: &[],
+        unknown_matches: true,
         ..Pacs::profile(PacsName::Dcm4chee)
     }
 }
@@ -103,7 +107,7 @@ fn reply(request: &InMemDicomObject, status: u16, dataset: Option<&[u8]>) -> Vec
         number(tags::COMMAND_DATA_SET_TYPE, has_dataset),
         number(tags::STATUS, status),
     ])
-    .write_dataset_with_ts(&mut command, &IMPLICIT_VR_LITTLE_ENDIAN.erased())
+    .write_dataset_with_ts(&mut command, &IMPLICIT_VR_LITTLE_ENDIAN)
     .unwrap();
 
     let fragments = |bytes: &[u8], value_type: &PDataValueType| {
@@ -141,7 +145,8 @@ fn find_with(
             let mut answers = answers(&images, &identifier);
             tamper(&mut answers);
             for answer in answers {
-                let answer = charset::encode(&answer, "testing").unwrap();
+                let answer =
+                    charset::encode(&answer, &IMPLICIT_VR_LITTLE_ENDIAN, "testing").unwrap();
                 let mut split = reply(&request, 0xFF00, Some(&answer));
                 let together = split.split_off(split.len() / 2);
                 for fragment in split {
@@ -171,7 +176,7 @@ fn answers(images: &[Image], identifier: &InMemDicomObject) -> Vec<InMemDicomObj
         .collect();
     objects(level, images)
         .iter()
-        .filter(|object| matches(&keys, object))
+        .filter(|object| matches(&keys, object, true))
         .map(answer)
         .collect()
 }
@@ -291,6 +296,37 @@ fn replied_to_another_request() {
 }
 
 #[test]
+fn skips_what_the_pacs_does_not_accept() {
+    let (pacs, thread) = fake_pacs_once(|mut association| {
+        while let Some((request, _)) = receive(&mut association) {
+            send(&mut association, reply(&request, 0, None));
+        }
+    });
+    let mut images = KnownSet::new().images;
+    images.truncate(3);
+    images[0].transfer_syntax = transfer_syntax(uids::JPEG2000_LOSSLESS);
+    images[1].sop_class = uids::CT_IMAGE_STORAGE.to_owned();
+    store::store(&pacs, &mut images).unwrap();
+    let replies: Vec<_> = images.iter().map(|image| image.reply).collect();
+    assert_eq!(replies, [None, None, Some(0)]);
+    assert_eq!(
+        Vec::from_iter(store::turned_down(&images)),
+        [
+            (
+                "CT Image Storage in Implicit VR Little Endian".to_owned(),
+                1
+            ),
+            (
+                "Secondary Capture Image Storage in JPEG 2000 Image Compression (Lossless Only)"
+                    .to_owned(),
+                1
+            ),
+        ]
+    );
+    thread.join().unwrap();
+}
+
+#[test]
 fn queries_have_the_expected_answers() {
     let set = confirmed_set();
     let count = |level| objects(level, &set.images).len();
@@ -317,7 +353,9 @@ fn queries_have_the_expected_answers() {
     ] {
         let query = query(&set, name);
         let objects = objects(query.level, &set.images);
-        let found = objects.iter().filter(|object| matches(&query.keys, object));
+        let found = objects
+            .iter()
+            .filter(|object| matches(&query.keys, object, true));
         assert_eq!(found.count(), count, "{name}");
     }
 }
@@ -429,7 +467,8 @@ fn accepts_unsupported_keys_only_from_the_list() {
             for study in objects(Level::Study, &images) {
                 let mut answer = answer(&study);
                 answer.remove_element(tags::MODALITIES_IN_STUDY);
-                let answer = charset::encode(&answer, "testing").unwrap();
+                let answer =
+                    charset::encode(&answer, &IMPLICIT_VR_LITTLE_ENDIAN, "testing").unwrap();
                 send(&mut association, reply(&request, 0xFF01, Some(&answer)));
             }
             send(&mut association, reply(&request, 0, None));
@@ -457,7 +496,7 @@ fn a_failed_query_does_not_hide_the_others() {
                 let charset = element(tags::SPECIFIC_CHARACTER_SET, "ISO_IR 9999");
                 let mut answer = Vec::new();
                 InMemDicomObject::from_element_iter([charset])
-                    .write_dataset_with_ts(&mut answer, &IMPLICIT_VR_LITTLE_ENDIAN.erased())
+                    .write_dataset_with_ts(&mut answer, &IMPLICIT_VR_LITTLE_ENDIAN)
                     .unwrap();
                 send(&mut association, reply(&request, 0xFF00, Some(&answer)));
             }
@@ -506,7 +545,7 @@ fn encodes_text_as_the_standard_does() {
             element(tags::SPECIFIC_CHARACTER_SET, charset),
             element(tags::PATIENT_NAME, name),
         ]);
-        let encoded = charset::encode(&dataset, "testing").unwrap();
+        let encoded = charset::encode(&dataset, &IMPLICIT_VR_LITTLE_ENDIAN, "testing").unwrap();
         assert!(
             encoded.windows(bytes.len()).any(|window| window == bytes),
             "{encoded:x?}"
@@ -514,4 +553,235 @@ fn encodes_text_as_the_standard_does() {
         let decoded = charset::decode(&encoded, &pacs(String::new()), "testing").unwrap();
         assert_eq!(text(&decoded, tags::PATIENT_NAME).unwrap(), name);
     }
+}
+
+#[test]
+fn unknown_values_match_unless_accepted_otherwise() {
+    let mut set = confirmed_set();
+    let study = studies(&set)[0].clone();
+    for image in &mut set.images {
+        if study.ends_with(&text(&image.dataset, tags::STUDY_INSTANCE_UID).unwrap()) {
+            image.dataset.remove_element(tags::STUDY_ID);
+        }
+    }
+    let mut pacs = find_with(set.images.clone(), |_| {});
+    let queries = [Query {
+        keys: vec![(tags::STUDY_ID, "1".to_owned())],
+        ..query(&set, "studies with StudyID 2")
+    }];
+    let found = differences(&pacs, &queries, &set.images);
+    assert!(found.is_empty(), "{found:?}");
+
+    pacs.unknown_matches = false;
+    let found = differences(&pacs, &queries, &set.images);
+    assert!(
+        matches!(
+            &found[..],
+            [Difference {
+                problem: Problem::Extra { .. },
+                ..
+            }]
+        ),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn lists_real_images() {
+    let files = download::parse(download::LIST).unwrap();
+    assert!(!files.is_empty());
+    for lines in ["ct 1 ab", "ct one ab https://example.com/a.dcm"] {
+        let error = download::parse(&format!("# credit\n\n{lines}")).unwrap_err();
+        assert!(matches!(error, Error::List { number: 3 }), "{error:?}");
+    }
+}
+
+#[test]
+fn downloads_what_is_not_in_the_cache() {
+    let dir = std::env::temp_dir().join(format!("damsel-e2e-{}", new_uid()));
+    let cache = dir.join("cache");
+    fs::create_dir_all(&cache).unwrap();
+    let source = dir.join("a.dcm");
+    let list = format!(
+        "ct 3 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad file://{}",
+        source.display()
+    );
+    let files = download::parse(&list).unwrap();
+    let fetch = || download::fetch(&files, &cache);
+    let cached = || {
+        let entries = fs::read_dir(&cache).unwrap();
+        Vec::from_iter(entries.map(|entry| entry.unwrap().file_name()))
+    };
+
+    let error = fetch().unwrap_err();
+    assert!(matches!(error, Error::Download { .. }), "{error:?}");
+    assert!(cached().is_empty());
+
+    for wrong in ["abd", "abcd"] {
+        fs::write(&source, wrong).unwrap();
+        let error = fetch().unwrap_err();
+        assert!(matches!(error, Error::WrongFile { .. }), "{error:?}");
+        assert!(cached().is_empty());
+    }
+
+    fs::write(&source, "abc").unwrap();
+    fs::write(cache.join("not-listed.dcm"), "abc").unwrap();
+    assert_eq!(fetch().unwrap(), [b"abc"]);
+    assert_eq!(cached(), ["ct-a.dcm"]);
+
+    fs::write(cache.join("ct-a.dcm"), "abd").unwrap();
+    assert_eq!(fetch().unwrap(), [b"abc"]);
+    fs::remove_file(&source).unwrap();
+    assert_eq!(fetch().unwrap(), [b"abc"]); // from the cache
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+fn transfer_syntax(uid: &str) -> &'static TransferSyntax {
+    TransferSyntaxRegistry.get(uid).unwrap()
+}
+
+/// A DICOM file with this dataset.
+fn file(transfer_syntax: &str, dataset: &[u8]) -> Vec<u8> {
+    let meta = FileMetaTableBuilder::new()
+        .transfer_syntax(transfer_syntax)
+        .media_storage_sop_class_uid("1.2.3")
+        .media_storage_sop_instance_uid("1.2.3")
+        .build()
+        .unwrap();
+    let mut file = [[0; 128].as_slice(), b"DICM"].concat();
+    meta.write(&mut file).unwrap();
+    file.extend(dataset);
+    file
+}
+
+/// What changes in every run.
+struct Ids {
+    patient: String,
+    study: String,
+    series: String,
+    instance: String,
+    frame_of_reference: String,
+    /// The instance UID of another image.
+    reference: String,
+}
+
+/// Explicit VR Big Endian. dicom-rs marks its constant as deprecated, as the standard
+/// has retired it.
+const BIG_ENDIAN: &str = "1.2.840.10008.1.2.2";
+
+/// A dataset with what makes real images hard to copy: private attributes, sequences of
+/// undefined length, and an attribute that is unsigned while the pixels are signed.
+fn real_dataset(transfer_syntax: &str, ids: &Ids) -> Vec<u8> {
+    let is_big = transfer_syntax == BIG_ENDIAN;
+    let u16 = |number: u16| match is_big {
+        true => number.to_be_bytes(),
+        false => number.to_le_bytes(),
+    };
+    let tag = |Tag(group, element)| [u16(group), u16(element)].concat();
+    let element = |at, vr: &[u8; 2], value: &[u8]| {
+        let length = u16(value.len().try_into().unwrap());
+        [&tag(at), vr.as_slice(), &length, value].concat()
+    };
+    let text = |at, vr, value: &str, padding: &str| {
+        let padding = if value.len() % 2 == 1 { padding } else { "" };
+        element(at, vr, format!("{value}{padding}").as_bytes())
+    };
+    let uid = |at, value| text(at, b"UI", value, "\0");
+    let undefined = |at, vr: &[u8; 2]| [&tag(at), vr.as_slice(), &[0, 0], &[0xFF; 4]].concat();
+    let item = [tag(Tag(0xFFFE, 0xE000)), vec![0xFF; 4]].concat();
+    let item_end = [tag(Tag(0xFFFE, 0xE00D)), vec![0; 4]].concat();
+    let sequence_end = [tag(Tag(0xFFFE, 0xE0DD)), vec![0; 4]].concat();
+    let pixels = if is_big {
+        [
+            &tag(tags::PIXEL_DATA)[..],
+            b"OW\0\0\0\0\0\x04",
+            &[1, 2, 3, 4],
+        ]
+        .concat()
+    } else {
+        // An empty offset table, and a single fragment.
+        let fragment = [tag(Tag(0xFFFE, 0xE000)), vec![4, 0, 0, 0, 1, 2, 3, 4]].concat();
+        let table = [tag(Tag(0xFFFE, 0xE000)), vec![0; 4]].concat();
+        let start = undefined(tags::PIXEL_DATA, b"OB");
+        [start, table, fragment, sequence_end.clone()].concat()
+    };
+    [
+        uid(tags::SOP_CLASS_UID, "1.2.3"),
+        uid(tags::SOP_INSTANCE_UID, &ids.instance),
+        undefined(tags::REFERENCED_IMAGE_SEQUENCE, b"SQ"),
+        item.clone(),
+        uid(tags::REFERENCED_SOP_INSTANCE_UID, &ids.reference),
+        item_end.clone(),
+        item,
+        uid(tags::REFERENCED_SOP_INSTANCE_UID, "1.2.3.4"), // not in the set
+        item_end,
+        sequence_end,
+        element(Tag(0x0009, 0x0010), b"LO", b"PRIVATE "),
+        element(Tag(0x0009, 0x1001), b"SL", &[1, 2, 3, 4]),
+        text(tags::PATIENT_ID, b"LO", &ids.patient, " "),
+        uid(tags::STUDY_INSTANCE_UID, &ids.study),
+        uid(tags::SERIES_INSTANCE_UID, &ids.series),
+        uid(tags::FRAME_OF_REFERENCE_UID, &ids.frame_of_reference),
+        element(tags::PIXEL_REPRESENTATION, b"US", &u16(1)),
+        element(tags::PIXEL_PADDING_VALUE, b"US", &u16(0xF830)),
+        pixels,
+    ]
+    .concat()
+}
+
+#[test]
+fn changes_only_the_ids_of_real_images() {
+    for transfer_syntax in [BIG_ENDIAN, uids::JPEG2000_LOSSLESS] {
+        let ids = |instance: &str, reference: &str| Ids {
+            patient: "original".to_owned(),
+            study: "1.1".to_owned(),
+            series: "1.1.1".to_owned(),
+            instance: instance.to_owned(),
+            frame_of_reference: "1.1.2".to_owned(),
+            reference: reference.to_owned(),
+        };
+        let originals = [ids("1.1.1.1", "1.1.1.20"), ids("1.1.1.20", "1.1.1.1")];
+        let decoded = originals.iter().map(|ids| {
+            let file = file(transfer_syntax, &real_dataset(transfer_syntax, ids));
+            real_images::decode("test", "test.dcm", &file).unwrap()
+        });
+        let images = real_images::freshen(decoded.collect(), "FAKE-");
+        for (image, other) in [(&images[0], &images[1]), (&images[1], &images[0])] {
+            let get = |tag| text(&image.dataset, tag).unwrap();
+            let ids = Ids {
+                patient: "FAKE-R1".to_owned(),
+                study: get(tags::STUDY_INSTANCE_UID),
+                series: get(tags::SERIES_INSTANCE_UID),
+                instance: image.instance_uid.clone(),
+                frame_of_reference: get(tags::FRAME_OF_REFERENCE_UID),
+                reference: other.instance_uid.clone(),
+            };
+            for uid in [
+                &ids.study,
+                &ids.series,
+                &ids.instance,
+                &ids.frame_of_reference,
+            ] {
+                assert!(uid.starts_with("2.25."), "{uid}");
+            }
+            let sent = charset::encode(&image.dataset, image.transfer_syntax, "testing").unwrap();
+            assert_eq!(sent, real_dataset(transfer_syntax, &ids));
+        }
+    }
+}
+
+#[test]
+fn refuses_to_send_an_inexact_copy() {
+    // An empty item, in a sequence of a defined length. dicom-rs writes it as undefined.
+    let sequence = b"\x08\0\x40\x11SQ\0\0\x08\0\0\0\xFE\xFF\0\xE0\0\0\0\0";
+    let file = file(uids::EXPLICIT_VR_LITTLE_ENDIAN, sequence);
+    let error = real_images::decode("test", "test.dcm", &file)
+        .err()
+        .unwrap();
+    assert!(matches!(error, Error::NotLossless { .. }), "{error:?}");
+
+    let error = real_images::decode("test", "test.dcm", b"<html>")
+        .err()
+        .unwrap();
+    assert!(matches!(error, Error::ReadMeta { .. }), "{error:?}");
 }

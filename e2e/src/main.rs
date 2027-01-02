@@ -11,11 +11,13 @@
 mod charset;
 mod compare;
 mod dimse;
+mod download;
 mod error;
 mod find;
 mod known_set;
 mod pacs;
 mod queries;
+mod real_images;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -35,7 +37,8 @@ const TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
 
 /// Check a running PACS from the outside.
 ///
-/// Every run adds a few fake patients to the PACS, and doesn't remove them.
+/// Every run adds the known set to the PACS, a few patients, and doesn't remove them.
+/// Its real images are public, and are downloaded on the first run.
 #[derive(Debug, Parser)]
 struct Args {
     /// Which PACS to check
@@ -54,6 +57,10 @@ struct Args {
     /// AE title we introduce ourselves with [default: DAMSEL_E2E]
     #[arg(long)]
     calling_ae: Option<String>,
+
+    /// Leave out the real images, to run offline or faster
+    #[arg(long, global = true)]
+    no_real_images: bool,
 
     #[command(subcommand)]
     check: Check,
@@ -82,19 +89,23 @@ fn main() -> Result<(), Error> {
     };
 
     let mut set = KnownSet::new();
+    if !args.no_real_images {
+        set.add_real(real_images::load()?);
+    }
     let stored = store::store(&pacs, &mut set.images);
     for image in &set.images {
         match image.reply {
-            Some(status) if store::is_warning(status) => println!(
-                "{}: stored image {} with warning 0x{status:04X}",
-                pacs.name, image.instance_uid
-            ),
-            Some(status) if status != 0 => wrong(format!(
-                "refused image {} with status 0x{status:04X}",
-                image.instance_uid
-            )),
+            Some(status) if store::is_warning(status) => {
+                println!("{}: stored {image} with warning 0x{status:04X}", pacs.name)
+            }
+            Some(status) if status != 0 => {
+                wrong(format!("refused {image} with status 0x{status:04X}"));
+            }
             _ => {}
         }
+    }
+    for (what, count) in store::turned_down(&set.images) {
+        println!("{}: does not accept {what}: {count} not sent", pacs.name);
     }
     let confirmed = || set.images.iter().filter(|image| image.is_confirmed());
     println!(
@@ -104,6 +115,9 @@ fn main() -> Result<(), Error> {
         set.images.len()
     );
     stored?;
+    if confirmed().next().is_none() {
+        wrong("stored nothing, so there is nothing to check".to_owned());
+    }
 
     let queries = match args.check {
         Check::Store => queries::presence(confirmed()),
