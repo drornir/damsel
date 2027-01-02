@@ -4,8 +4,8 @@ last_updated: 2027-01-02
 
 # DIMSE: connection
 
-Who may send which [PDU](dimse-pdus.md) when, and how an association ends. Part of the
-[DICOM network protocol](dimse.md), which explains the words.
+Who may send which [PDU](pdus.md) when, and how an association ends. Part of the
+[DICOM network protocol](index.md), which explains the words.
 
 It is one state machine for both roles, with 13 states, 19 events and 28 actions. In
 Rust it is a function without any network in it:
@@ -18,9 +18,9 @@ The driver turns what happens on the socket, the timer and in the program into e
 carries out the actions in order. The standard calls the program the "service user",
 and this machine the "service provider".
 
-[`crates/dimse/model`](../../crates/dimse/model/connection.qnt) has the same machine in
+[`crates/dimse/model`](../../../crates/dimse/model/connection.qnt) has the same machine in
 Quint, twice, with a network in between. After a change on this page, change it there too
-and run `mise run model`. See [Models](testing.md#models).
+and run `mise run model`. See [Models](../testing.md#models).
 
 The usual way through it:
 
@@ -73,7 +73,7 @@ The standard doesn't number them. The numbers here follow the order of its table
 | 16    | An A-ABORT came                                                    | PDU     |
 | 17    | The TCP connection is closed or broken, or could not be opened     | network |
 | 18    | The ARTIM timer ran out                                            | timer   |
-| 19    | An unknown or [invalid](dimse-pdus.md#rules-for-all-pdus) PDU came | PDU     |
+| 19    | An unknown or [invalid](pdus.md#rules-for-all-pdus) PDU came | PDU     |
 
 ARTIM is the Association Request/Reject/Release Timer. It runs only while we wait for an
 A-ASSOCIATE-RQ or for the other side to close the connection.
@@ -165,8 +165,8 @@ may crash us.
 
 | ID | Requirement | From |
 | --- | --- | --- |
-| DIMSE-CON-010 | The time of the ARTIM timer must be a setting. The default is in [the limits](dimse-choices.md#limits). | PS3.8 9.1.5 |
-| DIMSE-CON-011 | The ARTIM timer must not be used for other waits, such as for an A-ASSOCIATE-AC or an A-RELEASE-RP. Those get [timeouts](dimse-choices.md#timeouts) of their own, which end in event 15. | PS3.8 9.2.2, 9.1.4 |
+| DIMSE-CON-010 | The time of the ARTIM timer must be a setting. The default is in [the limits](choices.md#limits). | PS3.8 9.1.5 |
+| DIMSE-CON-011 | The ARTIM timer must not be used for other waits, such as for an A-ASSOCIATE-AC or an A-RELEASE-RP. Those get [timeouts](choices.md#timeouts) of their own, which end in event 15. | PS3.8 9.2.2, 9.1.4 |
 | DIMSE-CON-030 | Sending must not wait until the other side reads. The driver puts the PDU in a queue, and goes on with the next action and event. Otherwise a side that doesn't read keeps the timer of AA-1 from starting, and nothing ends the connection. Only the program waits, before it sends more data. | Damsel, proposed |
 
 ## Release
@@ -216,7 +216,7 @@ broke just then, one side saw a clean release and the other didn't.
 
 | ID | Requirement | From |
 | --- | --- | --- |
-| DIMSE-CON-018 | An A-ABORT that our program asks for must have source 0 and reason 0. One that the state machine sends by itself must have source 2, and a [reason](dimse-pdus.md#a-abort-0x07). | PS3.8 9.2.2, 9.3.8 |
+| DIMSE-CON-018 | An A-ABORT that our program asks for must have source 0 and reason 0. One that the state machine sends by itself must have source 2, and a [reason](pdus.md#a-abort-0x07). | PS3.8 9.2.2, 9.3.8 |
 | DIMSE-CON-019 | In Sta2 the table says AA-1, so even an invalid PDU must be answered with source 0 and reason 0. The real reason goes into our log. | PS3.8 9.2.3 |
 | DIMSE-CON-020 | For AA-7 the standard gives no source. Damsel must send source 2. | Damsel, proposed |
 | DIMSE-CON-021 | In Sta13, Damsel must keep reading and throw away what comes. If it closed with unread bytes, TCP would reset the connection, and the other side might never see our last PDU. | Damsel, proposed |

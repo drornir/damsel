@@ -5,7 +5,7 @@ last_updated: 2027-01-02
 # DIMSE: open choices
 
 What the standard leaves open, what Damsel does about it, and how real systems behave.
-Part of the [DICOM network protocol](dimse.md).
+Part of the [DICOM network protocol](index.md).
 
 ## Settings
 
@@ -40,7 +40,7 @@ All are proposed.
 
 | ID | Requirement | Default | After it | Why this number |
 | --- | --- | --- | --- | --- |
-| DIMSE-LIM-015 | The [ARTIM timer](dimse-connection.md#the-timer) must run while we wait for an A-ASSOCIATE-RQ, or for the other side to close. | 30 s | close | Both take milliseconds unless something is wrong |
+| DIMSE-LIM-015 | The [ARTIM timer](connection.md#the-timer) must run while we wait for an A-ASSOCIATE-RQ, or for the other side to close. | 30 s | close | Both take milliseconds unless something is wrong |
 | DIMSE-LIM-016 | Opening a TCP connection must have a timeout. | 10 s | report: unreachable | A system that is there answers in under a second. A closed firewall never does |
 | DIMSE-LIM-017 | Waiting for the answer to our A-ASSOCIATE-RQ must have a timeout. | 30 s | abort | Some look up the caller first |
 | DIMSE-LIM-018 | Waiting for the A-RELEASE-RP must have a timeout. | 30 s | abort | The same as ARTIM |
@@ -80,7 +80,7 @@ All are proposed.
 
 ## How real systems behave
 
-Seen by our harness in [`e2e/`](../../e2e) with dcm4chee, Orthanc and DCMTK's `dcmqrscp`,
+Seen by our harness in [`e2e/`](../../../e2e) with dcm4chee, Orthanc and DCMTK's `dcmqrscp`,
 or while writing this spec with DCMTK 3.7.0. Damsel must be able to work with all of it.
 
 | System | What it does |
@@ -92,7 +92,7 @@ or while writing this spec with DCMTK 3.7.0. Damsel must be able to work with al
 | `dcmqrscp` | Takes 16 associations at once by default |
 | `dcmqrscp` | Closes the connection right after an A-ASSOCIATE-RJ, instead of waiting for the other side |
 | DCMTK | Sends `0xFF` in byte 6 of each offered presentation context, which is reserved |
-| DCMTK | The requester of a release closes the connection, as in the [table](dimse-connection.md#the-table) |
+| DCMTK | The requester of a release closes the connection, as in the [table](connection.md#the-table) |
 | Docker Desktop | Drops some later connections to a container if the side that answers the release closes first |
 | PACSs | Turn down transfer syntaxes that they don't take, so a sender has to offer Implicit VR Little Endian too, and convert |
 
@@ -100,7 +100,7 @@ or while writing this spec with DCMTK 3.7.0. Damsel must be able to work with al
 
 | Question                                                  | What it says                                                                                           | What we do                                     |
 | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ---------------------------------------------- |
-| What an empty cell of the state table means               | nothing                                                                                                | [Empty cells](dimse-connection.md#empty-cells) |
+| What an empty cell of the state table means               | nothing                                                                                                | [Empty cells](connection.md#empty-cells) |
 | Whether user information items have an order              | PS3.8 9.3.1 wants increasing types, 9.3.2.3 says any order                                             | DIMSE-PDU-006, DIMSE-PDU-007                   |
 | The source of an A-ABORT after an invalid PDU             | 9.2.2 gives source 0 in Sta2, 2 in the others, and none for AA-7                                       | DIMSE-CON-019, DIMSE-CON-020                   |
 | Whether the context's transfer syntax applies to commands | PS3.8 E.2 can be read that way. PS3.7 6.3.1 is clear that it doesn't                                   | DIMSE-MSG-001                                  |

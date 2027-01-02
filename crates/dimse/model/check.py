@@ -24,7 +24,7 @@ from pathlib import Path
 from faults import FAULTS
 
 HERE = Path(__file__).resolve().parent
-SPEC = HERE.parents[2] / "docs/dev/dimse-connection.md"
+SPEC = HERE.parents[2] / "docs/dev/dimse/connection.md"
 
 # ---------------------------------------------------------------- Comparing with the spec
 

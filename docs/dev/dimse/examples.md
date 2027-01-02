@@ -5,8 +5,8 @@ last_updated: 2027-01-02
 # DIMSE: examples
 
 Real messages, byte by byte, to test a parser and a writer against. Part of the
-[DICOM network protocol](dimse.md). What the bytes mean in general is in
-[PDUs](dimse-pdus.md) and [Messages](dimse-messages.md).
+[DICOM network protocol](index.md). What the bytes mean in general is in
+[PDUs](pdus.md) and [Messages](messages.md).
 
 They were recorded between two tools of DCMTK 3.7.0. The first six are one whole
 connection, in this order: `echoscu` as `SCANNER` asks `storescp` as `ARCHIVE` whether it
