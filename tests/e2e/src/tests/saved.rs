@@ -861,6 +861,11 @@ fn kinds_of_problems() {
             ["0xC000", "", "", "", ""],
         ),
         (
+            Problem::HiddenUnsupportedKey { answers: 8, of: 9 },
+            ProblemKind::HiddenUnsupportedKey,
+            ["0xFF00", "", "", "", ""],
+        ),
+        (
             Problem::Missing { object: name() },
             ProblemKind::Missing,
             none,

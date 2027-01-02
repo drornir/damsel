@@ -487,7 +487,7 @@ fn accepted(report: &Report) -> Html {
     html! {
         section id="accepted" aria-labelledby="accepted-title" {
             h2 id="accepted-title" { "Accepted differences" }
-            p { "What the PACSs do differently from what we expect, but may." }
+            p { "What the PACSs do differently from what we expect, and why we accept it." }
             @for row in &report.rows {
                 h3 { (row.name) }
                 @let all = row.accepted();

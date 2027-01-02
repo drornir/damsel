@@ -120,6 +120,7 @@ fn key(problem: &Problem, way: &Way) -> String {
 fn is_about_content(kind: Kind) -> bool {
     match kind {
         Kind::Refused
+        | Kind::HiddenUnsupportedKey
         | Kind::Unreadable
         | Kind::WrongValue
         | Kind::WrongContent
@@ -166,6 +167,7 @@ fn way(problem: &Problem) -> Way {
         | Kind::Repeated
         | Kind::MissingAttribute
         | Kind::AddedAttribute
+        | Kind::HiddenUnsupportedKey
         | Kind::FailureStatus => Way::Other,
         Kind::Refused
         | Kind::NothingConfirmed
@@ -210,6 +212,9 @@ impl Group<'_> {
             (Kind::BrokeOff, _) => "Broke off while it took images".to_owned(),
             (Kind::QueryFailed, _) => format!("Gave no proper answer when {doing}"),
             (Kind::FailureStatus, _) => format!("Ended with status {status} when {doing}"),
+            (Kind::HiddenUnsupportedKey, _) => {
+                "Didn't say that it ignores a key in searches".to_owned()
+            }
             (Kind::Missing, _) => format!("Left out {objects} when {doing}"),
             (Kind::Extra, _) => format!("Returned {objects} that nobody asked for when {doing}"),
             (Kind::Repeated, _) => format!("Returned {objects} more than once when {doing}"),
