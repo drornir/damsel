@@ -10,7 +10,7 @@ use dicom_object::InMemDicomObject;
 
 use crate::{
     charset::{IMPLICIT_VR_LITTLE_ENDIAN, text},
-    dimse::associate,
+    dimse::{Request, associate},
     error::{Error, ProtocolSnafu},
     known_set::Image,
     pacs::Pacs,
@@ -151,14 +151,14 @@ pub fn find(pacs: &Pacs, query: &Query) -> Result<Answers, Error> {
     let doing = format!("finding {}", query.name);
     associate(pacs, sop_class, |association| {
         let identifier = query.identifier(query.level.attributes());
-        association.send(
+        let request = Request {
             sop_class,
-            &IMPLICIT_VR_LITTLE_ENDIAN,
-            0x0020, // C-FIND-RQ
-            &[],
-            &identifier,
-            &doing,
-        )?;
+            transfer_syntax: &IMPLICIT_VR_LITTLE_ENDIAN,
+            command_field: 0x0020, // C-FIND-RQ
+            command: &[],
+            dataset: &identifier,
+        };
+        association.send(&request, &doing)?;
         let mut answers = Vec::new();
         loop {
             let reply = association.receive(&doing)?;

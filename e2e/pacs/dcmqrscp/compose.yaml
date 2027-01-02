@@ -2,15 +2,22 @@
 # From this directory:
 #   docker compose up -d --wait   start, and wait until it takes images
 #   docker compose down -v        stop and delete everything
-#
-# Known bug: it loses images it has confirmed when several senders connect within
-# the same second, because it can give two images the same file name.
 name: damsel-dcmqrscp
 
 services:
   dcmqrscp:
     build: .
     init: true # dcmqrscp ignores SIGTERM when it is PID 1
+    # By default, dcmqrscp has a process for each association, and two of them can give
+    # their images the same file name within the same second. Then it loses images it has
+    # confirmed, sends back another patient's image instead of the right one, or refuses
+    # images. With a single process, associations wait for their turn, and none of that
+    # happens.
+    command: [dcmqrscp, --single-process]
+    environment:
+      # Sends replies at once. Otherwise each image takes 50 ms instead of 5, and with a
+      # single process, other senders have to wait for that too.
+      TCP_NODELAY: "1"
     ports:
       - 127.0.0.1:11113:11113 # DICOM, AE title DCMQRSCP
     volumes:

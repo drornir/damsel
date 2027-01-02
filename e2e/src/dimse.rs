@@ -49,6 +49,17 @@ pub struct Association<'a> {
     message_id: u16,
 }
 
+/// A request for one of the SOP classes of an association, with a dataset in one of its
+/// transfer syntaxes.
+pub struct Request<'a> {
+    pub sop_class: &'a str,
+    pub transfer_syntax: &'a TransferSyntax,
+    pub command_field: u16,
+    /// What is specific to this kind of request.
+    pub command: &'a [(Tag, &'a str)],
+    pub dataset: &'a InMemDicomObject,
+}
+
 pub struct Reply {
     pub status: u16,
     pub command: Command,
@@ -126,18 +137,25 @@ impl Association<'_> {
             .map(|context| context.id)
     }
 
-    /// Sends a request for one of the SOP classes of the association, with a dataset in
-    /// one of its transfer syntaxes. `command` holds what is specific to this kind of
-    /// request.
-    pub fn send(
+    pub fn send(&mut self, request: &Request, doing: &str) -> Result<(), Error> {
+        self.send_watched(request, doing, &mut |_| {})
+    }
+
+    /// Calls `progress` with the percentage of the dataset that was sent, after every
+    /// percent. The next part waits until it returns.
+    pub fn send_watched(
         &mut self,
-        sop_class: &str,
-        transfer_syntax: &TransferSyntax,
-        command_field: u16,
-        command: &[(Tag, &str)],
-        dataset: &InMemDicomObject,
+        request: &Request,
         doing: &str,
+        progress: &mut dyn FnMut(usize),
     ) -> Result<(), Error> {
+        let &Request {
+            sop_class,
+            transfer_syntax,
+            command_field,
+            command,
+            dataset,
+        } = request;
         self.message_id = self.message_id.wrapping_add(1);
         let text = |tag, value: &str| DataElement::new(tag, vr(tag), PrimitiveValue::from(value));
         let command = [
@@ -161,10 +179,22 @@ impl Association<'_> {
         self.channel
             .send_command(presentation_context_id, command, doing)?;
         let mut writer = self.channel.association.send_pdata(presentation_context_id);
-        writer
-            .write_all(&dataset)
+        let mut write = || {
+            let parts = dataset.chunks(dataset.len().div_ceil(100).max(1));
+            for (percent, part) in (1..).zip(parts) {
+                writer.write_all(part)?;
+                // The writer still holds the end, so that is reported below.
+                if percent < 100 {
+                    progress(percent);
+                }
+            }
+            Ok(())
+        };
+        write()
             .and_then(|()| writer.finish())
-            .map_err(|source| send_error(self.channel.pacs, doing, source))
+            .map_err(|source| send_error(self.channel.pacs, doing, source))?;
+        progress(100);
+        Ok(())
     }
 
     /// Receives one reply to the last request. Some requests get several.

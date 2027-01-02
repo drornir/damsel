@@ -5,7 +5,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use dicom_core::dictionary::UidDictionary;
 use dicom_dictionary_std::{StandardSopClassDictionary, tags, uids};
 
-use crate::{dimse::associate_for, error::Error, known_set::Image, pacs::Pacs};
+use crate::{
+    dimse::{Association, Request, associate_for},
+    error::Error,
+    known_set::Image,
+    pacs::Pacs,
+};
 
 /// Sends the images one after the other, except for those that the PACS turns down. If
 /// the association fails halfway, the images keep the replies received until then.
@@ -29,19 +34,29 @@ pub fn store(pacs: &Pacs, images: &mut [Image]) -> Result<(), Error> {
                 image.is_turned_down = true;
                 continue;
             }
-            let doing = format!("storing {image}");
-            association.send(
-                &image.sop_class,
-                image.transfer_syntax,
-                0x0001, // C-STORE-RQ
-                &[(tags::AFFECTED_SOP_INSTANCE_UID, &image.instance_uid)],
-                &image.dataset,
-                &doing,
-            )?;
-            image.reply = Some(association.receive(&doing)?.status);
+            image.reply = Some(store_one(association, image, &mut |_| {})?);
         }
         Ok(())
     })
+}
+
+/// Sends an image, and returns the status that the PACS replied with. Calls `progress`
+/// with the percentage of the image that was sent.
+pub fn store_one(
+    association: &mut Association,
+    image: &Image,
+    progress: &mut dyn FnMut(usize),
+) -> Result<u16, Error> {
+    let doing = format!("storing {image}");
+    let request = Request {
+        sop_class: &image.sop_class,
+        transfer_syntax: image.transfer_syntax,
+        command_field: 0x0001, // C-STORE-RQ
+        command: &[(tags::AFFECTED_SOP_INSTANCE_UID, &image.instance_uid)],
+        dataset: &image.dataset,
+    };
+    association.send_watched(&request, &doing, progress)?;
+    Ok(association.receive(&doing)?.status)
 }
 
 /// The SOP classes and transfer syntaxes that the PACS turned down, and the number of
