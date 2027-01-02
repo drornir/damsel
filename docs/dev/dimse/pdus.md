@@ -23,7 +23,7 @@ Offsets start at 0. The standard counts from 1.
 | DIMSE-PDU-007 | The sub-items of user information must be accepted in any order. | PS3.8 9.3.2.3 |
 | DIMSE-PDU-008 | All other items must be accepted in any order too. | Damsel, proposed |
 | DIMSE-PDU-009 | A PDU of an unknown type must become the event `InvalidPdu` of the [state table](../../../tests/tla/dimse/state_machine.qnt). | PS3.8 9.2.3 |
-| DIMSE-PDU-010 | A PDU that is invalid must become `InvalidPdu` too. That means: a length that the tables below don't allow, an item that runs past the end of its parent or ends in the middle of a field, or a required item that is missing. Four may be missing: see DIMSE-PDU-039, DIMSE-PDU-041, DIMSE-PDU-020 and DIMSE-NEG-036. | PS3.8 9.2.3, Damsel, proposed |
+| DIMSE-PDU-010 | A PDU that is invalid must become `InvalidPdu` too. That means: a length that the tables below don't allow, an item that runs past the end of its parent or ends in the middle of a field, or a required item that is missing. Five may be missing: see DIMSE-PDU-020, DIMSE-PDU-039, DIMSE-PDU-041, DIMSE-PDU-042 and DIMSE-NEG-036. | PS3.8 9.2.3, Damsel, proposed |
 | DIMSE-PDU-011 | The length of a PDU must be checked against the [limits](choices.md#limits) before reserving memory for it. | Damsel, proposed |
 | DIMSE-PDU-012 | A PDU must be accepted in any number of TCP reads, and several PDUs in one read. | Damsel, proposed |
 | DIMSE-PDU-013 | UIDs in PDUs must be sent without padding, unlike those in commands and datasets. | PS3.8 F.1, PS3.5 9.1 |
@@ -32,6 +32,7 @@ Offsets start at 0. The standard counts from 1.
 | DIMSE-PDU-039 | If user information is missing, the PDU must be read as if only its sub-items were. | Damsel, decided |
 | DIMSE-PDU-040 | If an item that may come once comes again with other contents, the PDU must be treated as invalid. Another system could go by the other one, which can [get around a check](../principles.md). | Damsel, proposed |
 | DIMSE-PDU-041 | If an offered presentation context has no abstract syntax, only that context must be refused, with result 3. The three PACSs we test do the same. | Damsel, decided |
+| DIMSE-PDU-042 | If an offered presentation context has an abstract syntax but no transfer syntax, only that context must be refused, with result 4. | Damsel, proposed |
 
 ## The seven types
 
@@ -145,8 +146,8 @@ So the control header is 1 or 3 for a command, and 0 or 2 for a dataset.
 | ------ | ---- | -------- | ------ | ------------- |
 | 0      | 1    | Type     | `0x05` | another PDU   |
 | 1      | 1    | Reserved | 0      | ignore        |
-| 2      | 4    | Length   | 4      | invalid       |
-| 6      | 4    | Reserved | 0      | ignore        |
+| 2      | 4    | Length   | 4      | ignore        |
+| 6      | rest | Reserved | 4 times 0 | ignore     |
 
 ### A-RELEASE-RP (0x06)
 
@@ -156,8 +157,8 @@ So the control header is 1 or 3 for a command, and 0 or 2 for a dataset.
 | ------ | ---- | -------- | ------ | ------------- |
 | 0      | 1    | Type     | `0x06` | another PDU   |
 | 1      | 1    | Reserved | 0      | ignore        |
-| 2      | 4    | Length   | 4      | invalid       |
-| 6      | 4    | Reserved | 0      | ignore        |
+| 2      | 4    | Length   | 4      | ignore        |
+| 6      | rest | Reserved | 4 times 0 | ignore     |
 
 ### A-ABORT (0x07)
 
@@ -235,7 +236,7 @@ PS3.8 9.3.2.2, table 9-13.
 | 5      | 1    | Reserved                | 0                                               | ignore                    |
 | 6      | 1    | Reserved                | 0                                               | ignore                    |
 | 7      | 1    | Reserved                | 0                                               | ignore                    |
-| 8      | rest | Items                   | one abstract syntax, then the transfer syntaxes | no transfer syntax is invalid. Without an abstract syntax, DIMSE-PDU-041 |
+| 8      | rest | Items                   | one abstract syntax, then the transfer syntaxes | without an abstract syntax, DIMSE-PDU-041. Without a transfer syntax, DIMSE-PDU-042 |
 
 ### Presentation context, answered (0x21)
 
@@ -294,7 +295,7 @@ PS3.8 D.1, tables D.1-1 and D.1-2.
 | ------ | ---- | -------------- | -------------------------------- | ------------- |
 | 0      | 1    | Type           | `0x51`                           | another item  |
 | 1      | 1    | Reserved       | 0                                | ignore        |
-| 2      | 2    | Length         | 4                                | invalid       |
+| 2      | 2    | Length         | 4                                | DIMSE-PDU-020 |
 | 4      | 4    | Maximum length | see [below](#the-maximum-length) |               |
 
 ### Implementation class UID (0x52)
@@ -423,7 +424,7 @@ up to 16,378 bytes of an image.
 | DIMSE-PDU-017 | A maximum of 0 must be read as "no maximum". | PS3.8 D.1 |
 | DIMSE-PDU-018 | Even then, Damsel must keep to its own [limit](choices.md#limits) for what it sends. | Damsel, proposed |
 | DIMSE-PDU-019 | A P-DATA-TF that is longer than the maximum we announced must be treated as invalid. | PS3.8 D.1 |
-| DIMSE-PDU-020 | If the other side announces no maximum, Damsel must act as if it said 16,384. The item is required, so this is a broken system, and 16,384 is small enough for any. | Damsel, proposed |
+| DIMSE-PDU-020 | If the other side announces no maximum, or its item doesn't have 4 bytes, Damsel must act as if it said 16,384. This is a broken system, and 16,384 is small enough for any. | Damsel, proposed |
 | DIMSE-PDU-021 | A maximum of 1 to 7 must be refused: an acceptor rejects, a requester aborts. No PDV with data fits in it. | Damsel, proposed |
 | DIMSE-PDU-022 | The maximum must only be applied to P-DATA-TF. The other types have [limits](choices.md#limits) of their own. | PS3.8 D.1 |
 

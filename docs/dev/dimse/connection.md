@@ -106,7 +106,7 @@ broke just then, one side saw a clean release and the other didn't.
 | DIMSE-CON-013 | After we asked for a release, we must still take data, until the answer comes. | PS3.8 9.2.3, 7.2.2 |
 | DIMSE-CON-014 | After we asked for a release, we must not send data. | PS3.8 7.2.2 |
 | DIMSE-CON-015 | A release must be answered or end in an abort. It can't be turned down. | PS3.8 7.2.2 |
-| DIMSE-CON-016 | If a release comes while a request is still open, Damsel must stop working on it, except for a C-STORE whose image has come completely: that is answered first. | Damsel, proposed |
+| DIMSE-CON-016 | If a release comes while a request is still open, Damsel must stop working on the request and answer the release. Two exceptions: a C-STORE whose image has come completely is answered first, and a C-MOVE [goes on](messages.md#sending-the-images) without its requester. | Damsel, proposed, for C-MOVE decided |
 | DIMSE-CON-017 | If a release comes in the middle of a message, Damsel must abort instead of answering. | Damsel, proposed |
 
 ## Aborts and broken connections
@@ -119,7 +119,7 @@ broke just then, one side saw a clean release and the other didn't.
 | DIMSE-CON-021 | In Sta13, Damsel must keep reading and throw away what comes. If it closed with unread bytes, TCP would reset the connection, and the other side might never see our last PDU. | Damsel, proposed |
 | DIMSE-CON-022 | Closing must not wait, and must still deliver what was sent before. That is the default of sockets. Never set `SO_LINGER` to 0, which throws it away. | PS3.8 9.1.4, Damsel, proposed |
 | DIMSE-CON-023 | Damsel must not just close an open association. It releases or aborts. | PS3.8 9.1.4, Damsel, proposed |
-| DIMSE-CON-024 | TCP keepalive should be on, so that a side that vanished without closing is noticed. | Damsel, proposed |
+| DIMSE-CON-024 | TCP keepalive must be on, so that a side that vanished without closing is noticed. Its [times](choices.md#timeouts) are settings. | Damsel, proposed |
 | DIMSE-CON-025 | A message that is incomplete when the connection ends must be thrown away. | Damsel, proposed |
 | DIMSE-CON-026 | An error or panic inside Damsel must end only the connection it happened on, with an A-ABORT of source 2 and reason 0. | Damsel, decided |
 

@@ -34,10 +34,10 @@ VR) isn't in the bytes, but follows from the element.
 | DIMSE-MSG-005 | Group Length must be sent first, and count the bytes after itself. | PS3.7 9.3, E.1 |
 | DIMSE-MSG-006 | The received Group Length must not be relied on. The control header of the last PDV says where the command ends. | PS3.7 6.3.1, Damsel, proposed |
 | DIMSE-MSG-007 | Unknown elements must be skipped. | Damsel, proposed |
-| DIMSE-MSG-008 | Damsel must abort, with source 0, if a command set can't be read: an element runs past the end, has the wrong size for a number, or is missing and needed to answer (Command Field and Message ID). | Damsel, proposed |
+| DIMSE-MSG-008 | Damsel must abort, with source 0, if a command set can't be read: an element runs past the end, has the wrong size for a number, or is missing and needed to answer. Those are Command Field, Message ID and, for an operation that Damsel doesn't have, Command Data Set Type. | Damsel, proposed |
 | DIMSE-MSG-078 | If an element comes twice in a command set with the same value, it must count once. | Damsel, decided |
 | DIMSE-MSG-079 | If an element comes twice in a command set with different values, Damsel must abort with source 0, for the same reason as in DIMSE-PDU-040. | Damsel, proposed |
-| DIMSE-MSG-009 | If another required element is missing, the answer must be a failure: C000 for C-STORE, C-FIND and C-MOVE. | Damsel, proposed |
+| DIMSE-MSG-009 | If another required element is missing in a request, Damsel must go on with the value that it has to have. The SOP class is that of the presentation context, the instance UID of a C-STORE is in its dataset, the priority is medium, and whether a dataset follows depends on the operation. If the value can't be known, like a Move Destination, the answer must be C000. | Damsel, proposed |
 
 ### Elements
 
@@ -99,7 +99,7 @@ Any answer with a warning or failure may also have:
 | --- | --- | --- |
 | DIMSE-MSG-010 | A dataset must follow exactly if Command Data Set Type isn't `0x0101`. | PS3.7 9.3, E.1 |
 | DIMSE-MSG-011 | If one follows, Damsel must send `0x0001`, like DCMTK. | Damsel, proposed |
-| DIMSE-MSG-012 | If a C-STORE, C-FIND or C-MOVE request says that no dataset follows, the answer must be C000. If a C-ECHO or C-CANCEL says that one does, Damsel must read it and throw it away. | Damsel, proposed |
+| DIMSE-MSG-012 | If a C-STORE, C-FIND or C-MOVE request says that no dataset follows, the answer must be C000. If a C-ECHO or C-CANCEL says that one does, Damsel must read it and throw it away, up to the [limit](choices.md#limits). | Damsel, proposed |
 | DIMSE-MSG-013 | An Error Comment must be at most 64 ASCII characters. It should say what is wrong in words that help whoever reads the sender's log, and must not hold patient data. | PS3.7 C, E.1, Damsel, proposed |
 
 ## Requests and answers
@@ -113,10 +113,10 @@ Any answer with a warning or failure may also have:
 | DIMSE-MSG-018 | As requester, Damsel must wait for the final answer before sending the next request. Only C-CANCEL may come in between. | PS3.7 7.3, D.3.3.3 |
 | DIMSE-MSG-019 | If another request comes while one is open, Damsel must finish the first and then take the next. The other side broke the rule, but refusing would lose images. | Damsel, proposed |
 | DIMSE-MSG-020 | If that other request has the Message ID of the open one, its answer must be 0210. | PS3.7 C, Damsel, proposed |
-| DIMSE-MSG-021 | Damsel must keep reading while it writes. Otherwise it misses an abort, a C-CANCEL or an early answer, and two sides that both only write hang forever. | Damsel, proposed |
-| DIMSE-MSG-022 | Damsel must read a request's dataset to the end before the final answer, even if it is clear early on that it will fail. The standard allows a failure to come earlier, but not every sender expects that. | Damsel, proposed |
+| DIMSE-MSG-021 | Damsel must keep reading while it writes. Otherwise it misses an abort, a C-CANCEL or an early answer, and two sides that both only write hang forever. What it reads ahead has a [limit](choices.md#limits). | Damsel, proposed |
+| DIMSE-MSG-022 | Damsel must read a request's dataset to the end before the final answer, even if it is clear early on that it will fail. The standard allows a failure to come earlier, but not every sender expects that. The only exception is a dataset over its limit, DIMSE-LIM-028. | Damsel, proposed |
 | DIMSE-MSG-023 | As requester, Damsel must accept a failure that comes while it is still sending the dataset. It must still send the rest, or end the message with a last piece. | PS3.7 9.3.1.3 |
-| DIMSE-MSG-024 | A request with an operation that Damsel doesn't have must be answered with 0211. The answer's Command Field is that of the request plus `0x8000`. | PS3.7 C, Damsel, proposed |
+| DIMSE-MSG-024 | A request with an operation that Damsel doesn't have must be answered with 0211, after reading its dataset as in DIMSE-MSG-012. The answer's Command Field is that of the request plus `0x8000`. | PS3.7 C, Damsel, proposed |
 | DIMSE-MSG-025 | If the SOP class in the command isn't that of the presentation context, or doesn't fit the operation, the answer must be 0122. | PS3.7 C, Damsel, proposed |
 | DIMSE-MSG-026 | An answer to a request that isn't open must end in an abort, with source 0. | Damsel, proposed |
 | DIMSE-MSG-027 | Damsel must accept every priority, and may ignore it. | PS3.4 C.4.1.1, C.4.2.1, Damsel, proposed |
@@ -155,7 +155,7 @@ When we send them is proposed.
 | A702   | C-MOVE                  | the destination can't be reached, or takes none of the images                               |
 | A801   | C-MOVE                  | the destination is unknown                                                                  |
 | A900   | C-STORE                 | dataset and command don't name the same image                                               |
-| A900   | C-FIND, C-MOVE          | the identifier doesn't fit: no level, an unknown one, or a missing key                      |
+| A900   | C-FIND, C-MOVE          | the identifier doesn't fit: no level, an unknown one, a missing key, or DIMSE-MSG-064       |
 | C000   | C-STORE, C-FIND, C-MOVE | the dataset or command can't be read, or anything else went wrong                           |
 | C001   | C-STORE                 | another image is already stored under this UID                                              |
 | FF00   | C-FIND, C-MOVE          | more follows                                                                                |
@@ -195,12 +195,12 @@ prove that it is the same image.
 | DIMSE-MSG-034 | An image must not be visible to anyone before it is complete. What came of an incomplete one must be deleted. | Damsel, proposed |
 | DIMSE-MSG-035 | SOP Class UID (0008,0016) and SOP Instance UID (0008,0018) in the dataset must be the same as in the command. If not, the answer must be A900, and nothing is stored: we couldn't tell which image it is. | PS3.4 B.2.3, Damsel, proposed |
 | DIMSE-MSG-036 | Damsel must keep every element as it came, also private and unknown ones, and must not check whether the image has all that its SOP class requires. The standard calls it storage level 2. | PS3.4 B.4.1.1, Damsel, proposed |
-| DIMSE-MSG-037 | Damsel must not change elements. If it ever does, the answer must be the warning B000. | PS3.4 B.4.1.3, Damsel, proposed |
-| DIMSE-MSG-038 | If the same image comes again, with the same content, the answer must be 0000. Senders repeat themselves when an answer got lost. | Damsel, proposed |
+| DIMSE-MSG-037 | Damsel must not change elements. If it ever does, the answer must be the warning B000. Lossless compression isn't a change, and neither is what it does to the elements that describe the pixels. | PS3.4 B.4.1.3, Damsel, proposed |
+| DIMSE-MSG-038 | If the same image comes again, the answer must be 0000. Senders repeat themselves when an answer got lost. It is the same if it has the same elements, apart from those that say how the pixels are encoded, and if the pixels are the same once decoded. If Damsel can't decode them, their bytes must be the same. | Damsel, proposed |
 | DIMSE-MSG-039 | If a different image comes with a UID that is already stored, Damsel must keep the first one and answer C001. | Damsel, proposed |
 | DIMSE-MSG-040 | If the image is stored but the connection broke before the answer, it must be kept. | Damsel, proposed |
 | DIMSE-MSG-041 | Damsel must not read anything into the order of images, or take the end of an association as the end of a study. | PS3.4 B.4 |
-| DIMSE-MSG-042 | The dataset on the wire must not have elements of group 0002. They belong to files only, so storage has to write them, with the transfer syntax of the context. | PS3.7 6.3, PS3.5 7, Damsel, proposed |
+| DIMSE-MSG-042 | The dataset on the wire must not have elements of group 0002. They belong to files only, so storage has to write them, with the transfer syntax of the context. If some come, Damsel must drop them, as an exception to DIMSE-MSG-036, and still answer 0000: they aren't part of the image. | PS3.7 6.3, PS3.5 7, Damsel, proposed |
 | DIMSE-MSG-043 | As requester, Damsel must take a warning as stored, and log it. | PS3.4 B.2.3 |
 
 ## C-FIND
@@ -303,7 +303,7 @@ PS3.4 C.4.2.1.6 to C.4.2.1.9 and C.4.2.3.1.
 | --- | --- | --- |
 | DIMSE-MSG-062 | The identifier must have Query/Retrieve Level (0008,0052), and the key of that level: Patient ID (0010,0020), Study Instance UID (0020,000D), Series Instance UID (0020,000E) or SOP Instance UID (0008,0018). If not, the answer must be A900. | PS3.4 C.4.2.1.4.1, Damsel, proposed |
 | DIMSE-MSG-063 | For studies, series and images, the key can be a list of UIDs, separated by backslashes. All of them must be sent. | PS3.4 C.4.2.2.1 |
-| DIMSE-MSG-064 | Requesters must also send the keys of the levels above. If one doesn't, Damsel must still send the images, since a UID is enough to find them. | PS3.4 C.4.2.2.1, Damsel, proposed |
+| DIMSE-MSG-064 | Requesters must also send the keys of the levels above. Those that come must match too, or the image isn't sent. If they are missing or empty, the UID is enough to find the images, unless it is in several studies. Then we can't tell which one is meant, and the answer must be A900. | PS3.4 C.4.2.2.1, Damsel, proposed |
 | DIMSE-MSG-065 | The destination must be looked up in `crates/directory`. An unknown one must be answered with A801 before anything is sent. | PS3.4 C.4.2.1.5, Damsel, proposed |
 | DIMSE-MSG-066 | The images must go over another association than the C-MOVE, one where Damsel is the requester. | PS3.4 C.4.2.3.1 |
 | DIMSE-MSG-067 | Each C-STORE for it must have Move Originator AE Title and Move Originator Message ID, with the calling AE title and Message ID of the C-MOVE. They let the destination tell what it asked for from what just arrives. | PS3.7 9.1.1.1.6, 9.1.1.1.7, Damsel, proposed |
@@ -311,8 +311,9 @@ PS3.4 C.4.2.1.6 to C.4.2.1.9 and C.4.2.3.1.
 | DIMSE-MSG-069 | Each matching image must be sent and counted once. | PS3.4 C.4.2.3.1 |
 | DIMSE-MSG-070 | An image for whose SOP class no usable context was accepted must count as failed, and the others must still be sent. | PS3.4 C.4.2.3.1 |
 | DIMSE-MSG-071 | If the association to the destination breaks, the rest must count as failed. Damsel should try one new association first. | PS3.4 C.4.2.3.1, Damsel, proposed |
-| DIMSE-MSG-072 | Damsel should send a pending answer at most once a second, and at least every 10 seconds even if nothing changed. Requesters give up when they hear nothing. | PS3.4 C.4.2.3.1, Damsel, proposed |
-| DIMSE-MSG-073 | If the requester is gone, Damsel must let the image that is on its way finish, and start no new ones. The standard leaves this open. | Damsel, proposed |
+| DIMSE-MSG-072 | Damsel should send a pending answer at most once a second, and at least every 10 seconds even if nothing changed. Requesters give up when they hear nothing. Both times are [settings](choices.md#timeouts). | PS3.4 C.4.2.3.1, Damsel, proposed |
+| DIMSE-MSG-073 | If the requester is gone, by a release, an abort or a broken connection, Damsel must still send the rest, and log how it ended. A setting makes it stop after the image that is on its way instead. The standard leaves this open. | PS3.4 C.4.2.3.1, Damsel, decided |
+| DIMSE-MSG-080 | Until such a C-MOVE ends, it must count as an open association of its requester. Otherwise a system could start any number of them by hanging up each time. | Damsel, proposed |
 
 ## C-CANCEL
 

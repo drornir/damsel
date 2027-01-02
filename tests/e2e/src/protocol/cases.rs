@@ -466,10 +466,23 @@ pub fn cases(pacs: &Pacs) -> Vec<Case> {
         ),
         with_contexts(
             "a context without a transfer syntax",
-            &["DIMSE-PDU-010"],
+            &["DIMSE-PDU-042"],
             context(1, &names(VERIFICATION.as_bytes(), &[])),
-            invalid,
+            Refused(4),
         ),
+        Case {
+            then: Then::Send(pdu(DATA, &pdv(3, COMMAND | LAST, &echo))),
+            ..with_contexts(
+                "a context without a transfer syntax, next to a good one",
+                &["DIMSE-PDU-042"],
+                [
+                    context(1, &names(VERIFICATION.as_bytes(), &[])),
+                    context(3, &verification()),
+                ]
+                .concat(),
+                Works,
+            )
+        },
         with_contexts(
             "two different contexts with the same ID",
             &["DIMSE-PDU-040"],
@@ -556,9 +569,9 @@ pub fn cases(pacs: &Pacs) -> Vec<Case> {
         ),
         with_user(
             "a maximum length of 2 bytes",
-            &["DIMSE-PDU-010"],
+            &["DIMSE-PDU-020"],
             user(&[item(MAXIMUM_LENGTH, &[0x40, 0]), class_uid()]),
-            invalid,
+            Works,
         ),
         with_user(
             "the maximum length twice",
@@ -576,14 +589,14 @@ pub fn cases(pacs: &Pacs) -> Vec<Case> {
         sends(
             "a release of 5 bytes",
             &["DIMSE-PDU-010"],
-            pdu(RELEASE, &[0; 5]),
-            wrong_length,
+            [echo_pdu(), pdu(RELEASE, &[0; 5])].concat(),
+            Works,
         ),
         sends(
             "a release of 3 bytes",
             &["DIMSE-PDU-010"],
-            pdu(RELEASE, &[0; 3]),
-            wrong_length,
+            [echo_pdu(), pdu(RELEASE, &[0; 3])].concat(),
+            Works,
         ),
         sends(
             "a P-DATA-TF without PDVs",
