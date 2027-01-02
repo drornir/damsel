@@ -5,6 +5,9 @@ to run on Kubernetes.
 
 Damsel is at the very beginning: there are no DICOM features yet.
 
+> [!NOTE]
+> AI is used heavily in this project, for code, docs and planning.
+
 ## Layout
 
 | Path               | Contents                                                              |
@@ -19,6 +22,7 @@ Damsel is at the very beginning: there are no DICOM features yet.
 | `apps/proxy`       | Optional: adds what scanners and workstations lack, such as TLS, auth |
 | `e2e`              | Test harness that checks a running PACS from the outside              |
 | `kubernetes`       | Kubernetes files (empty for now)                                      |
+| `docs/dev`         | How we build Damsel, for the people and agents working on it          |
 
 ## License
 
@@ -34,3 +38,5 @@ at your option.
 Unless you explicitly state otherwise, any contribution intentionally submitted
 for inclusion in the work by you, as defined in the Apache-2.0 license, shall be
 dual licensed as above, without any additional terms or conditions.
+
+Don't bring in GPL code: see the [GPL rules](docs/dev/license.md#gpl).

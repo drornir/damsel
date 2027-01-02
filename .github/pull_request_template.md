@@ -1,0 +1,1 @@
+- [ ] I have run the `check-before-merge` skill to completion
