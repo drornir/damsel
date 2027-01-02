@@ -8,6 +8,8 @@ metadata:
 
 # Check before merge
 
+- `mise run check` passes on the code being merged. There is no CI, so nothing else
+  runs it.
 - The description links a [Linear ticket](../../../docs/dev/linear.md). Create one
   if none fits.
 - `skill-gardener` and `docs-dev-gardener` ran over the change and what you

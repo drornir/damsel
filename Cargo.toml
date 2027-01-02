@@ -10,3 +10,18 @@ repository = "https://github.com/drornir/damsel"
 
 [workspace.dependencies]
 damsel-storage = { path = "crates/storage" }
+
+# Every package opts in with `[lints] workspace = true`. `mise run check` fails on
+# warnings.
+
+[workspace.lints.rust]
+# A crate that needs unsafe, such as one wrapping a C codec, can allow it.
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+# Bad input from the network must become an error, not a crash.
+unwrap_used = "warn"
+# `as` silently changes values that don't fit. Use `try_from`.
+cast_possible_truncation = "warn"
+cast_possible_wrap = "warn"
+cast_sign_loss = "warn"
