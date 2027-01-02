@@ -14,6 +14,16 @@ allow = [
     "Zlib",
 ]
 unused-allowed-license = "allow"
+# Character set tables that dicom-rs needs. CC0 is fine to ship, but grants no
+# patent rights, so it is allowed crate by crate.
+exceptions = [
+    { crate = "encoding-index-japanese", allow = ["CC0-1.0"] },
+    { crate = "encoding-index-korean", allow = ["CC0-1.0"] },
+    { crate = "encoding-index-simpchinese", allow = ["CC0-1.0"] },
+    { crate = "encoding-index-singlebyte", allow = ["CC0-1.0"] },
+    { crate = "encoding-index-tradchinese", allow = ["CC0-1.0"] },
+    { crate = "encoding_index_tests", allow = ["CC0-1.0"] },
+]
 
 [sources]
 unknown-registry = "deny"
