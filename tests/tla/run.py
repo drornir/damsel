@@ -12,14 +12,18 @@ A model is a `.qnt` file with a `step`. It needs no setup here. The runner finds
 """
 
 import argparse
+import contextlib
+import fcntl
 import json
 import os
 import random
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
@@ -30,6 +34,12 @@ HERE = Path(__file__).resolve().parent
 # What the checkers write, and their whole output. Git ignores it, and nothing deletes it.
 OUT = HERE / "out"
 CORES = os.cpu_count() or 1
+# For everything that runs at once, together. A model can have more situations than any machine
+# can hold, and TLC would go on until the disk is full.
+MEMORY_GB = 8
+DISK_GB = 8
+# Whatever fills the disk, stop when there is less left.
+FREE_GB = 5
 
 
 class CouldNotRun(Exception):
@@ -79,13 +89,29 @@ def is_in(model, name):
 # ---------------------------------------------------------------- Running Quint
 
 
-def quint(folder, *args, env=None):
+stop_all = threading.Event()
+
+
+def quint(folder, *args, env=None, watch=lambda: None):
+    """Runs it, and calls `watch` every second. If that raises, it stops."""
     try:
-        done = subprocess.run(["quint", *args], cwd=folder, env=env, text=True, check=False,
-                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        # In a group of its own: Quint doesn't stop TLC when it stops, so we stop the group.
+        running = subprocess.Popen(["quint", *args], cwd=folder, env=env, text=True, process_group=0,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     except FileNotFoundError as error:
         raise CouldNotRun("There is no quint here. Use `mise run model`.") from error
-    return done.stdout
+    try:
+        while True:
+            try:
+                return running.communicate(timeout=1)[0]
+            except subprocess.TimeoutExpired:
+                if stop_all.is_set():
+                    raise CouldNotRun("Stopped.") from None
+                watch()
+    finally:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(running.pid, signal.SIGKILL)
+        running.wait()
 
 
 def failing_tests(file):
@@ -96,9 +122,10 @@ def failing_tests(file):
     return failed
 
 
-def verify(file, out, workers, invariants=(), temporal=None, observation=None):
+def verify(file, out, jobs, invariants=(), temporal=None, observation=None):
     """Tries every possible run with TLC, in the folder `out`. Returns the first thing that
-    isn't true, if any, and the output, which is also in `output.txt` there."""
+    isn't true, if any, and the output, which is also in `output.txt` there. It gets its share
+    of the machine, if `jobs` of these run at once."""
     what = ["--no-invariant"]
     if observation:
         what += ["--observation", observation]
@@ -114,12 +141,29 @@ def verify(file, out, workers, invariants=(), temporal=None, observation=None):
     (home / ".tlaplus/esc.txt").write_text("NO_STATISTICS\n")
     out.mkdir(parents=True, exist_ok=True)
     config = out / "tlc.json"
-    config.write_text(json.dumps({"workers": workers, "maxHeap": "-Xmx4G"}))
-    output = quint(
-        out, "verify", "--backend", "tlc", "--tlc-config", str(config), "--verbosity", "3",
-        # Each run needs a port of its own.
-        "--server-endpoint", f"localhost:{free_port()}", str(file), *what,
-        env=os.environ | {"JAVA_TOOL_OPTIONS": f'"-Duser.home={home}"'})
+    config.write_text(json.dumps({
+        "workers": max(1, CORES // jobs), "maxHeap": f"-Xmx{MEMORY_GB * 1024 // jobs}M"}))
+    # Where TLC keeps the situations it found: gigabytes, if there are many.
+    found_so_far = out / "tmp"
+    found_so_far.mkdir()
+
+    def watch():
+        if size(found_so_far) > DISK_GB * 1e9 / jobs:
+            raise CouldNotRun(
+                f"Too many situations: they fill {DISK_GB / jobs:.1f} GB, and it wasn't done. Make "
+                "the model smaller" + (", or try `--jobs 1`." if jobs > 1 else "."))
+        if shutil.disk_usage(OUT).free < FREE_GB * 1e9:
+            raise CouldNotRun(f"Less than {FREE_GB} GB of the disk are free.")
+
+    try:
+        output = quint(
+            out, "verify", "--backend", "tlc", "--tlc-config", str(config), "--verbosity", "3",
+            # Each run needs a port of its own.
+            "--server-endpoint", f"localhost:{free_port()}", str(file), *what, watch=watch,
+            env=os.environ | {
+                "JAVA_TOOL_OPTIONS": f'"-Duser.home={home}"', "TMPDIR": str(found_so_far)})
+    finally:
+        shutil.rmtree(found_so_far, ignore_errors=True)
     (out / "output.txt").write_text(output)
     if "No error has been found" in output:
         return observation, output
@@ -130,6 +174,17 @@ def verify(file, out, workers, invariants=(), temporal=None, observation=None):
     if temporal and "[violation]" in output:
         return temporal, output
     raise CouldNotRun(output)
+
+
+def size(folder):
+    total = 0
+    for parent, _, files in os.walk(folder):
+        for file in files:
+            try:
+                total += os.stat(os.path.join(parent, file)).st_size
+            except FileNotFoundError:
+                pass    # TLC deletes some while we look.
+    return total
 
 
 def free_port():
@@ -170,7 +225,6 @@ def check(models, jobs):
         for kind in "temporal", "observation":
             checks += [(model, name, {kind: name}) for name in model.definitions(kind)]
     jobs = min(jobs, len(checks)) or 1
-    workers = max(1, CORES // jobs)
 
     def run(one):
         model, what, properties = one
@@ -178,7 +232,7 @@ def check(models, jobs):
             failed = failing_tests(model.file)
             return ", ".join(failed) or None, f"examples: {len(model.tests())}"
         out = OUT / model.name / what
-        found, output = verify(model.file, out, workers, **properties)
+        found, output = verify(model.file, out, jobs, **properties)
         if "observation" in properties:
             if found:
                 return "never true in any run", ""
@@ -212,7 +266,6 @@ def check_faults(models, jobs):
     one: a property that never fails proves nothing."""
     planted = [(model, name, fault) for model in models for name, fault in model.faults().items()]
     jobs = min(jobs, len(planted)) or 1
-    workers = max(1, CORES // jobs)
 
     def run(one):
         model, _, (file, old, new) = one
@@ -231,10 +284,10 @@ def check_faults(models, jobs):
         caught = failing_tests(file) if model.tests() else []
         found = None
         if invariants := model.definitions("invariant"):
-            found, _ = verify(file, out / "invariants", workers, invariants)
+            found, _ = verify(file, out / "invariants", jobs, invariants)
         # These take longer, so only if nothing else noticed.
         for temporal in model.definitions("temporal") if not found and not caught else ():
-            found, _ = verify(file, out / temporal, workers, temporal=temporal)
+            found, _ = verify(file, out / temporal, jobs, temporal=temporal)
             if found:
                 break
         return caught + [found] if found else caught
@@ -265,7 +318,7 @@ def check_faults(models, jobs):
 
 def ask(model, expression):
     out = OUT / model.name / "ask"
-    found, output = verify(model.file, out, CORES, [expression])
+    found, output = verify(model.file, out, 1, [expression])
     print(f"Not always true:\n{full(output, out)}" if found else "Always true.")
 
 
@@ -285,8 +338,29 @@ def in_parallel(jobs, run, items):
             first = next((item for item in items if item[1] != "examples"), items[0])
             items = [item for item in items if item is not first]
             yield timed(first)
-        for done in as_completed([pool.submit(timed, item) for item in items]):
-            yield done.result()
+        try:
+            for done in as_completed([pool.submit(timed, item) for item in items]):
+                yield done.result()
+        finally:
+            # After Ctrl-C, stop what runs, and don't start the rest.
+            stop_all.set()
+            pool.shutdown(cancel_futures=True)
+
+
+@contextlib.contextmanager
+def alone():
+    """One run at a time in this checkout, as the limits are for one."""
+    OUT.mkdir(exist_ok=True)
+    with (OUT / "lock").open("w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("Waiting for another run to end.", flush=True)
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        # Left by a run that was killed.
+        for leftover in OUT.rglob("tmp"):
+            shutil.rmtree(leftover)
+        yield
 
 
 def main():
@@ -302,25 +376,33 @@ def main():
     what.add_argument("--ask", metavar="EXPRESSION",
                       help="whether this is true at every moment, and if not, a short run to a "
                            "moment when it isn't. For one model, as in: dimse --ask bothDone")
-    parser.add_argument("--jobs", type=int, default=max(1, CORES // 2), metavar="N",
-                        help="how many to run at once. Each can take 4 GB of memory "
-                             "[default: half of the cores, %(default)s here]")
+    parser.add_argument("--jobs", type=int, metavar="N",
+                        help=f"how many to run at once. They share the cores, {MEMORY_GB} GB of "
+                             f"memory and {DISK_GB} GB of disk [default: 1, as one check already "
+                             f"uses all cores, and {max(1, CORES // 2)} with --faults]")
     args = parser.parse_args()
+    if args.jobs is None:
+        args.jobs = max(1, CORES // 2) if args.faults else 1
     if args.jobs < 1:
         parser.error("--jobs must be at least 1")
     models = find_models(args.models)
+    if args.ask and len(models) != 1:
+        parser.error(f"--ask needs one model of: {', '.join(m.name for m in models)}")
+    # Stop properly when killed, too.
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
-        if args.faults:
-            passed = check_faults(models, args.jobs)
-        elif args.ask:
-            if len(models) != 1:
-                parser.error(f"--ask needs one model of: {', '.join(m.name for m in models)}")
-            ask(models[0], args.ask)
-            passed = True
-        else:
-            passed = check(models, args.jobs)
+        with alone():
+            if args.faults:
+                passed = check_faults(models, args.jobs)
+            elif args.ask:
+                ask(models[0], args.ask)
+                passed = True
+            else:
+                passed = check(models, args.jobs)
     except CouldNotRun as error:
         sys.exit(f"{error}\nCould not run, which says nothing about the model.")
+    except KeyboardInterrupt:
+        sys.exit("Stopped.")
     sys.exit(not passed)
 
 
